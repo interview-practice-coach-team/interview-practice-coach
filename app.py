@@ -1,0 +1,578 @@
+"""面试陪练官 —— Streamlit 入口。
+
+启动：streamlit run app.py
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html as _html
+import sys
+from pathlib import Path
+
+# Windows 控制台默认 GBK，先把标准输出切到 UTF-8，避免日志里的中文/符号乱码或报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from core import asr, face_tracker, interview, storage, voice
+from core.config import load_config
+from core.llm import LLMError, build_interviewer
+from core import scenes
+
+st.set_page_config(page_title="面试陪练官", layout="wide")
+
+st.markdown(
+    """<style>
+    html, body, .stApp, .stMarkdown, .stText, .stCaption {
+        font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+    }
+    </style>""",
+    unsafe_allow_html=True,
+)
+
+ROOT = Path(__file__).resolve().parent
+# 锚定项目根读取配置，避免从其他目录启动时静默退回默认值（密钥/访问码会丢失）
+cfg = load_config(ROOT / "config.ini")
+# 数据目录锚定到项目根目录，避免随启动目录漂移。
+DATA_DIR = (ROOT / cfg["data_dir"]).resolve() if not Path(cfg["data_dir"]).is_absolute() else Path(cfg["data_dir"]).resolve()
+
+
+def access_gate() -> None:
+    """公网/局域网分享时的可选访问码；config.ini 里 access_code 留空则不启用。"""
+    code = (cfg.get("access_code") or "").strip()
+    if not code or st.session_state.get("authed"):
+        return
+    st.title("面试陪练官")
+    st.caption("本次训练通过共享链接访问，请输入访问码。")
+    typed = st.text_input("访问码", type="password", key="access_code_input")
+    if st.button("进入"):
+        if typed.strip() == code:
+            st.session_state.authed = True
+            st.rerun()
+        else:
+            st.error("访问码不正确")
+    st.stop()
+
+
+access_gate()
+
+if "interviewer" not in st.session_state:
+    st.session_state.interviewer = build_interviewer(cfg)
+interviewer = st.session_state.interviewer
+
+if "record" not in st.session_state:
+    st.session_state.record = None
+if "stage" not in st.session_state:
+    st.session_state.stage = "setup"
+if "current_question" not in st.session_state:
+    st.session_state.current_question = None
+if "current_turn" not in st.session_state:
+    st.session_state.current_turn = None
+if "error" not in st.session_state:
+    st.session_state.error = None
+if "face_shots" not in st.session_state:
+    st.session_state.face_shots = []
+if "success_msg" not in st.session_state:
+    st.session_state.success_msg = None
+if "review_status" not in st.session_state:
+    st.session_state.review_status = None
+for _k in ("voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
+    if _k not in st.session_state:
+        st.session_state[_k] = None
+
+
+def mode_label() -> str:
+    if interviewer.provider == "openai_compat":
+        return f"真实调用 · {cfg.get('model', '')}"
+    return "样例模式（离线，无真实 AI）"
+
+
+def highlight_answer(answer: str, quotes: list[str]) -> str:
+    """在回答原文里把程序核验到的引用用 <mark> 高亮。
+
+    只做精确子串匹配，匹配不到就不亮（不影响功能），因此不会误伤。
+    """
+    esc = _html.escape(answer or "")
+    for q in quotes:
+        q = (q or "").strip()
+        if not q or q not in answer:
+            continue
+        q_esc = _html.escape(q)
+        esc = esc.replace(q_esc, f"<mark>{q_esc}</mark>", 1)
+    return esc
+
+
+def attach_face_stats(turn: dict) -> None:
+    """把本轮拍摄的多帧仪态聚合结果写入 turn，并清空拍摄缓存。"""
+    shots = st.session_state.get("face_shots") or []
+    if shots:
+        turn["face_stats"] = face_tracker.summarize(shots)
+        st.session_state.face_shots = []
+
+
+def _pct(ratio) -> str:
+    return "—" if ratio is None else f"{round(ratio * 100)}%"
+
+
+def _avg(vals) -> float | None:
+    vals = [v for v in vals if v is not None]
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def _frame_desc(res: dict) -> str:
+    """单帧仪态结果的一句话描述（客观措辞，不判情绪）。"""
+    parts = ["已检测到人脸"]
+    parts.append("有微笑" if res.get("smile") else "无明显微笑")
+    if res.get("head_down"):
+        parts.append("低头")
+    elif res.get("side_face"):
+        parts.append("侧脸")
+    elif res.get("looking_at_camera"):
+        parts.append("大致正对镜头")
+    else:
+        parts.append("视线不在镜头内")
+    return "，".join(parts) + "（客观参考，不代表情绪判断）"
+
+
+def reset():
+    for key in ("record", "stage", "current_question", "current_turn", "error", "success_msg", "review_status", "voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
+        st.session_state[key] = None if key != "stage" else "setup"
+    st.session_state.face_shots = []
+
+
+st.sidebar.title("面试陪练官")
+st.sidebar.caption("一个能追溯反馈依据的 AI 面试训练应用")
+st.sidebar.info(f"当前模式：**{mode_label()}**")
+
+# 配置文件存在但读取失败（如 secrets.toml 带 BOM）时给出可见提示，
+# 避免云端静默退回样例模式却查不到原因。
+if cfg.get("config_error"):
+    st.sidebar.warning(cfg["config_error"])
+
+if st.session_state.error:
+    st.sidebar.error(st.session_state.error)
+
+with st.sidebar.expander("调用证据（可核验）"):
+    rec = st.session_state.record
+    if rec and rec.get("call_log"):
+        for entry in rec["call_log"]:
+            st.markdown(f"`{entry['ts']}` **{entry['kind']}**")
+            st.caption(str(entry.get("input_summary", ""))[:200])
+    else:
+        st.caption("尚无调用记录")
+
+with st.sidebar.expander("历史记录"):
+    records = storage.list_records(str(DATA_DIR))
+    if not records:
+        st.caption("暂无历史记录")
+    else:
+        options = [f"{r['session_id']} · {r['scene']} · {r['rounds']}轮" for r in records[:20]]
+        choice = st.selectbox("选择一条记录", options, key="hist_choice")
+        picked = records[options.index(choice)]
+        c_view, c_cont = st.columns(2)
+        if c_view.button("查看", key="btn_view"):
+            loaded, status = storage.load_record(picked["path"])
+            if loaded:
+                st.session_state.record = loaded
+                st.session_state.review_status = status
+                st.session_state.stage = "review"
+                st.session_state.success_msg = None
+                st.session_state.error = None
+                st.rerun()
+            else:
+                st.session_state.error = f"读取失败：{status}"
+        if c_cont.button("继续此训练", key="btn_cont"):
+            loaded, status = storage.load_record(picked["path"])
+            if loaded:
+                st.session_state.record = loaded
+                try:
+                    with st.spinner("正在准备下一题…"):
+                        st.session_state.current_question = interview.generate_next_question(interviewer, loaded)
+                    st.session_state.stage = "answering"
+                    st.session_state.success_msg = "已从历史记录继续，下一题已准备好"
+                    st.session_state.error = None
+                    st.rerun()
+                except LLMError as exc:
+                    st.session_state.error = f"继续训练失败：{exc}"
+            else:
+                st.session_state.error = f"读取失败：{status}"
+
+
+def component_table(components: dict):
+    # 用 Markdown 表格而不是 st.table：st.table/st.dataframe 依赖 pyarrow
+    # 原生库，在部分 Windows 环境会被应用控制策略拦截，导致崩溃。
+    lines = ["| 成分 | 有无 | 判定 | 证据 |", "|---|---|---|---|"]
+    for name, info in components.items():
+        mark = "有" if info["present"] else "缺"
+        by = "程序" if info["by"] == "program" else "AI 标注"
+        ev = "、".join(info["evidence"]) or "—"
+        lines.append(f"| {name} | {mark} | {by} | {ev} |")
+    st.markdown("\n".join(lines))
+
+
+def render_feedback(turn: dict):
+    """统一渲染三项评语、引用、空泛提示与偏离主题提示。"""
+    comments = turn.get("feedback", {}).get("comments", {})
+    answer = turn.get("answer", "")
+    quotes = [c.get("quote", "") for c in comments.values() if isinstance(c, dict)]
+    if answer and any(q for q in quotes if q):
+        st.markdown("**你的回答**（高亮为程序核验到的原文引用）")
+        st.markdown(highlight_answer(answer, quotes), unsafe_allow_html=True)
+    qcomment = comments.get("切题") if isinstance(comments.get("切题"), dict) else {}
+    qtext = qcomment.get("text", "") if qcomment else ""
+    if any(k in qtext for k in ("偏离", "跑题", "没有回应", "未回应", "答非所问", "偏题")):
+        st.warning("疑似偏离主题：请紧扣问题重新组织回答")
+    for key in ("切题", "理由", "表达"):
+        c = comments.get(key)
+        if not isinstance(c, dict):
+            continue
+        qok = turn.get("checks", {}).get(f"{key}_quote_ok")
+        vague = turn.get("checks", {}).get(f"{key}_vague")
+        st.markdown(f"**{key}**" + (" 引用核验通过" if qok else " 引用核验失败"))
+        st.write(c.get("text", ""))
+        if c.get("quote"):
+            st.markdown(f"> 引用的原话：**{c.get('quote')}**")
+        if vague:
+            st.warning("该条为空泛表扬，已被程序拦下要求重写")
+    if turn.get("feedback", {}).get("suggestion"):
+        st.markdown("**修改建议**：" + turn["feedback"]["suggestion"])
+    if turn.get("retries"):
+        st.caption(f"本次反馈经历了 {turn['retries']} 次重试")
+
+
+def render_summary(rec: dict):
+    summary = interview.build_summary(rec)
+    st.markdown("### 本次训练总结")
+    if summary["top_missing"]:
+        st.markdown("**反复缺失的成分**：" + "、".join(f"{n}（{c} 次）" for n, c in summary["top_missing"]))
+    for it in summary["items"]:
+        st.markdown(f"**第 {it['round']} 轮**：{it['question'][:40]}")
+        if it["suggestion"]:
+            st.markdown("建议：" + it["suggestion"])
+        if it["missing"]:
+            st.caption("缺失成分：" + "、".join(it["missing"]))
+
+    # 临场表现汇总：把每轮的仪态与口语节奏聚合展示，让拓展功能不再是孤立的一帧。
+    rounds = rec.get("rounds", [])
+    face_stats = [(t.get("face_stats")) for t in rounds if t.get("face_stats")]
+    voice_stats = [(t["voice_input"]["rhythm"]) for t in rounds
+                   if t.get("voice_input", {}).get("rhythm")]
+    if face_stats or voice_stats:
+        st.markdown("### 临场表现汇总（可选拓展）")
+        if face_stats:
+            look = _avg([fs.get("looking_ratio") for fs in face_stats])
+            down = _avg([fs.get("head_down_ratio") for fs in face_stats])
+            smile = _avg([fs.get("smile_frame_ratio") for fs in face_stats])
+            st.markdown("**仪态（多帧采样）**")
+            st.caption(
+                f"共 {len(face_stats)} 轮采样：看镜头占比约 {_pct(look)}，"
+                f"低头占比约 {_pct(down)}，微笑占比约 {_pct(smile)}"
+            )
+        if voice_stats:
+            rates = [r.get("speech_rate") for r in voice_stats if r.get("speech_rate") is not None]
+            fillers = [r.get("filler_count") for r in voice_stats if r.get("filler_count") is not None]
+            st.markdown("**口语节奏**")
+            st.caption(
+                f"平均语速约 {_avg(rates)} 字/分钟，口头禅平均 {_avg(fillers)} 次/轮"
+            )
+
+
+if st.session_state.stage == "setup":
+    st.title("开始一次面试训练")
+    st.caption("同一套核验引擎，按面试类型切换教练配置：开场题、追问方式、反馈侧重和语气。")
+    with st.form("setup_form"):
+        scene_names = scenes.list_scenes()
+        default_idx = scene_names.index(cfg["scene"]) if cfg["scene"] in scene_names else 0
+        scene = st.selectbox("面试场景", options=scene_names, index=default_idx)
+        role = st.text_input("你的角色", value="候选人")
+        goal = st.text_input("这次想练什么", value="练习用具体事例回答问题，而不是空泛表态")
+        background = st.text_input("必要背景（可选）", value="", placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员")
+        input_mode = st.radio("回答方式", ["文字输入", "口头回答"], horizontal=True)
+        min_rounds = st.number_input("最少问答轮数", min_value=1, max_value=10, value=cfg["min_rounds"])
+        submitted = st.form_submit_button("开始训练")
+    if submitted:
+        if not scene.strip():
+            st.session_state.error = "场景不能为空"
+            st.rerun()
+        st.session_state.record = interview.new_session(scene, role, goal, cfg, int(min_rounds), background)
+        st.session_state.record["input_mode"] = input_mode
+        try:
+            with st.spinner("正在生成第一题…"):
+                st.session_state.current_question = interview.generate_next_question(interviewer, st.session_state.record)
+        except LLMError as exc:
+            st.session_state.error = f"生成首题失败：{exc}"
+            st.session_state.stage = "setup"
+            st.rerun()
+        st.session_state.stage = "answering"
+        st.session_state.error = None
+        st.session_state.success_msg = "训练已开始，第一题已生成"
+        st.rerun()
+
+
+elif st.session_state.stage in ("answering", "feedback"):
+    rec = st.session_state.record
+    q = st.session_state.current_question
+    st.title(rec["scene"])
+    st.caption(f"角色：{rec['role']} · 目标：{rec['goal']} · 已完成 {len([t for t in rec['rounds'] if 'answer' in t])} 轮")
+    if rec.get("background"):
+        st.caption(f"背景：{rec['background']}")
+    if st.session_state.error:
+        st.error(st.session_state.error)
+    if st.session_state.success_msg:
+        st.success(st.session_state.success_msg)
+
+    st.markdown("### 面试官提问")
+    st.markdown(f"**{q['question']}**")
+    if q.get("followup_quote"):
+        ok = q.get("check", {}).get("followup_quote_ok")
+        mark = "已核验" if ok else "待核验"
+        st.caption(f"追问承接上文：{q['followup_quote']}（{mark}）")
+
+    if st.session_state.stage == "answering":
+        with st.expander("仪态参考（可选，需摄像头）"):
+            st.caption("可连续拍多张，程序聚合成行为占比；只记录指标，不保存照片。")
+            photo = st.camera_input("拍一张参考照", key="face_shot")
+            if photo is not None:
+                res = face_tracker.analyze_frame(photo.getvalue())
+                if res.get("face_detected"):
+                    st.session_state.face_shots.append(res)
+                    st.markdown(f"本张：{_frame_desc(res)}")
+                else:
+                    st.caption(res.get("reason") or "表情参考不可用")
+            shots = st.session_state.get("face_shots") or []
+            if shots:
+                stats = face_tracker.summarize(shots)
+                st.markdown(f"**已拍 {len(shots)} 张**")
+                st.caption(
+                    f"看镜头 {_pct(stats.get('looking_ratio'))} · "
+                    f"低头 {_pct(stats.get('head_down_ratio'))} · "
+                    f"微笑 {_pct(stats.get('smile_frame_ratio'))}"
+                )
+                if st.button("清除重拍", key="clear_face_shots"):
+                    st.session_state.face_shots = []
+                    st.rerun()
+        mode = rec.get("input_mode", "文字输入")
+        round_no = len(rec["rounds"])
+        if mode == "口头回答":
+            st.markdown("**口头回答**：按下录音，说完点停止。录音会转成文字，可修改后再提交。")
+            audio = st.audio_input("录音", key=f"voice_recorder_{round_no}")
+            if audio is not None:
+                data = audio.getvalue()
+                sig = hashlib.md5(data).hexdigest()
+                if st.session_state.get("voice_audio_id") != sig:
+                    with st.spinner("正在转写并分析节奏…"):
+                        asr_res = asr.transcribe(data, model_name=cfg.get("asr_model", "base"))
+                        rhythm = voice.analyze_recorded_audio(data, reference_text=asr_res.get("text", ""))
+                    st.session_state.voice_asr = asr_res
+                    st.session_state.voice_rhythm = rhythm
+                    st.session_state.voice_transcript = asr_res.get("text", "")
+                    st.session_state.voice_audio_id = sig
+                    st.session_state.voice_audio = (data, getattr(audio, "type", None))
+                if st.session_state.get("voice_audio"):
+                    blob, mime = st.session_state.voice_audio
+                    if mime:
+                        st.audio(blob, format=mime)
+                    else:
+                        st.audio(blob)
+                a = st.session_state.get("voice_asr") or {}
+                if a.get("engine") == "none":
+                    st.info("未安装语音识别，请在下面手动输入你说的话；停顿和语速仍会按录音计算。")
+                elif a.get("error"):
+                    st.warning(a["error"])
+                st.markdown("**转写结果（可修改后再提交）**")
+                transcript = st.text_area(
+                    "转写文字",
+                    value=st.session_state.get("voice_transcript", ""),
+                    height=100,
+                    key=f"voice_text_{round_no}_{sig[:8]}",
+                )
+                r = st.session_state.get("voice_rhythm") or {}
+                if r and "error" not in r:
+                    st.markdown(
+                        f"**口语节奏**：时长 {r['duration_seconds']}s · 有效说话 {r['speech_seconds']}s · "
+                        f"停顿 {r['pause_count']} 次 · 最长停顿 {r['longest_pause_seconds']}s"
+                    )
+                    if "speech_rate" in r:
+                        st.caption(f"语速约 {r['speech_rate']} 字/分钟 · 口头禅 {r.get('filler_count', 0)} 次")
+                elif r.get("error"):
+                    st.caption(r["error"])
+                if a.get("confidence") is not None:
+                    st.caption(f"转写置信度参考：{a['confidence']}（可能受咬字、口音或环境影响）")
+                if st.button("提交这段回答"):
+                    if not transcript.strip():
+                        st.session_state.error = "转写内容为空，请先录音或手动输入"
+                        st.rerun()
+                    try:
+                        with st.spinner("正在生成反馈…"):
+                            st.session_state.current_turn = interview.generate_feedback(
+                                interviewer, rec, q["question"], transcript
+                            )
+                        st.session_state.current_turn["voice_input"] = {
+                            "transcript": transcript,
+                            "asr_engine": a.get("engine"),
+                            "asr_confidence": a.get("confidence"),
+                            "rhythm": r,
+                        }
+                        attach_face_stats(st.session_state.current_turn)
+                    except LLMError as exc:
+                        st.session_state.error = f"反馈生成失败：{exc}（进度未丢失，可重试）"
+                        st.rerun()
+                    rec["rounds"].append(st.session_state.current_turn)
+                    st.session_state.stage = "feedback"
+                    st.session_state.error = None
+                    st.session_state.success_msg = "反馈已生成"
+                    st.rerun()
+        else:
+            answer = st.text_area("你的回答", height=120, key="answer_input")
+            if st.button("提交回答"):
+                if not answer.strip():
+                    st.session_state.error = "回答不能为空，请先输入内容"
+                    st.rerun()
+                try:
+                    with st.spinner("正在生成反馈…"):
+                        st.session_state.current_turn = interview.generate_feedback(
+                            interviewer, rec, q["question"], answer
+                        )
+                    attach_face_stats(st.session_state.current_turn)
+                except LLMError as exc:
+                    st.session_state.error = f"反馈生成失败：{exc}（进度未丢失，可重试）"
+                    st.rerun()
+                rec["rounds"].append(st.session_state.current_turn)
+                st.session_state.stage = "feedback"
+                st.session_state.error = None
+                st.session_state.success_msg = "反馈已生成"
+                st.rerun()
+    else:
+        turn = st.session_state.current_turn
+        st.markdown("### 结构化反馈")
+        render_feedback(turn)
+
+        st.markdown("### 表达成分")
+        component_table(turn["components"])
+
+        with st.expander("语音节奏参考（可选，上传本题 WAV 录音）"):
+            audio_file = st.file_uploader("上传录音（仅 16-bit PCM WAV）", type=["wav"])
+            if audio_file is not None:
+                res = voice.analyze_audio(audio_file.getvalue(), reference_text=turn.get("answer", ""))
+                if "error" in res:
+                    st.caption(res["error"])
+                else:
+                    st.markdown(
+                        f"时长 {res['duration_seconds']:.1f}s · 有效说话 {res['speech_seconds']:.1f}s · "
+                        f"停顿 {res['pause_count']} 次 · 最长停顿 {res['longest_pause_seconds']:.1f}s"
+                    )
+                    if "speech_rate" in res:
+                        st.caption(f"语速约 {res['speech_rate']:.0f} 字/分钟 · 口头禅 {res['filler_count']} 次")
+                    turn["voice_check"] = {k: v for k, v in res.items() if k != "error"}
+
+        st.markdown("### 重答此题（前后对比）")
+        with st.form("reanswer_form"):
+            new_answer = st.text_area("再答一遍", height=100, key="reanswer_input")
+            do_reanswer = st.form_submit_button("提交重答")
+        if do_reanswer and new_answer.strip():
+            interview.add_reanswer(rec, len(rec["rounds"]) - 1, new_answer, interviewer)
+            st.rerun()
+        if turn.get("reanswer"):
+            rea = turn["reanswer"]
+            col1, col2 = st.columns(2)
+            with col1:
+                st.caption("第一次回答")
+                component_table(turn["components"])
+            with col2:
+                st.caption("重答")
+                component_table(rea["components"])
+            if rea.get("feedback"):
+                st.markdown("### 重答反馈")
+                render_feedback({"feedback": rea["feedback"], "checks": rea.get("checks", {}), "retries": 0})
+
+        done_rounds = len([t for t in rec["rounds"] if "answer" in t])
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("下一题"):
+                try:
+                    with st.spinner("正在生成下一题…"):
+                        st.session_state.current_question = interview.generate_next_question(interviewer, rec)
+                except LLMError as exc:
+                    st.session_state.error = f"生成下一题失败：{exc}"
+                    st.rerun()
+                st.session_state.stage = "answering"
+                st.session_state.success_msg = "下一题已准备好"
+                for _k in ("voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
+                    st.session_state[_k] = None
+                st.session_state.face_shots = []
+                st.rerun()
+        with c2:
+            if st.button("结束并保存", disabled=done_rounds < int(rec.get("min_rounds", cfg["min_rounds"]))):
+                ok, msg = storage.save_record(rec, str(DATA_DIR))
+                st.session_state.error = None if ok else msg
+                st.session_state.stage = "done"
+                st.session_state.success_msg = None
+                st.session_state.save_status = msg
+                st.rerun()
+
+
+elif st.session_state.stage == "done":
+    rec = st.session_state.record
+    st.title("本次训练已保存")
+    st.success(f"记录已落盘：{rec['session_id']}.json")
+    st.markdown(f"场景：{rec['scene']} · 轮次：{len(rec['rounds'])} · 模式：{mode_label()}")
+    render_summary(rec)
+    st.markdown("### 每轮成分一览")
+    for i, t in enumerate(rec["rounds"], 1):
+        st.markdown(f"**第 {i} 轮**：{t['question'][:40]}……")
+        component_table(t["components"])
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("查看完整记录"):
+            st.session_state.stage = "review"
+            st.session_state.review_status = "已保存记录"
+            st.rerun()
+    with c2:
+        if st.button("再练一次"):
+            reset()
+            st.rerun()
+
+
+elif st.session_state.stage == "review":
+    rec = st.session_state.record
+    st.title("历史记录查看")
+    st.caption(f"读取状态：{st.session_state.get('review_status') or 'ok'} · 场景：{rec['scene']} · 轮次：{len(rec['rounds'])}")
+    if st.session_state.error:
+        st.error(st.session_state.error)
+    for i, t in enumerate(rec["rounds"], 1):
+        st.markdown(f"### 第 {i} 轮")
+        st.markdown(f"**问题**：{t.get('question', '')}")
+        render_feedback(t)
+        component_table(t.get("components", {}))
+        rea = t.get("reanswer")
+        if rea:
+            st.caption("重答")
+            st.markdown(f"**重答**：{rea.get('reanswer', '')}")
+            if rea.get("feedback"):
+                render_feedback({"feedback": rea["feedback"], "checks": rea.get("checks", {}), "retries": 0})
+            component_table(rea.get("components", {}))
+    render_summary(rec)
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("返回开始页"):
+            reset()
+            st.rerun()
+    with c2:
+        if st.button("继续此训练"):
+            try:
+                with st.spinner("正在准备下一题…"):
+                    st.session_state.current_question = interview.generate_next_question(interviewer, rec)
+                st.session_state.stage = "answering"
+                st.session_state.success_msg = "已继续训练，下一题已准备好"
+                st.session_state.error = None
+                st.rerun()
+            except LLMError as exc:
+                st.session_state.error = f"继续训练失败：{exc}"

@@ -1,0 +1,409 @@
+{
+  "session_id": "20261104-122219-bdda9c",
+  "scene": "学生组织面试",
+  "role": "候选人",
+  "goal": "练习结构化表达",
+  "min_rounds": 4,
+  "created_at": "2026-11-04 12:22:19",
+  "provider": "mock",
+  "model": "mock",
+  "rounds": [
+    {
+      "question": "先简单介绍一下你自己，尤其是和学生组织相关的一段经历。",
+      "answer": "我负责组织了上学期的迎新活动，最终有80多人参加，效果不错。",
+      "feedback": {
+        "comments": {
+          "切题": {
+            "text": "你围绕问题在回答，但开头没有直接回应问题要点，建议先一句结论再展开。",
+            "quote": "我负责组织了上学期的迎新活动，最"
+          },
+          "理由": {
+            "text": "目前缺少支撑观点的具体理由或事例，观众很难判断你说的是不是真的。",
+            "quote": "我负责组织了上学期的迎新活动，最"
+          },
+          "表达": {
+            "text": "表达可以更具体，把“我们”换成“我”，并补一个可核对的数字或结果。",
+            "quote": "我负责组织了上学期的迎新活动，最"
+          }
+        },
+        "suggestion": "先用一句结论回应问题，再讲一件具体的事：我做了什么、结果如何、有没有数字。"
+      },
+      "checks": {
+        "切题_quote_ok": true,
+        "切题_vague": false,
+        "理由_quote_ok": true,
+        "理由_vague": false,
+        "表达_quote_ok": true,
+        "表达_vague": false
+      },
+      "issues": [],
+      "retries": 0,
+      "components": {
+        "具体经历": {
+          "present": false,
+          "by": "ai",
+          "evidence": [
+            "上学期"
+          ]
+        },
+        "自己的行动": {
+          "present": true,
+          "by": "program",
+          "evidence": [
+            "我负责"
+          ]
+        },
+        "结果": {
+          "present": false,
+          "by": "ai",
+          "evidence": [
+            "最终"
+          ]
+        },
+        "数字": {
+          "present": true,
+          "by": "program",
+          "evidence": [
+            "上学期"
+          ]
+        }
+      },
+      "reanswer": {
+        "question": "先简单介绍一下你自己，尤其是和学生组织相关的一段经历。",
+        "reanswer": "我负责组织上学期迎新，具体做了拉赞助、写推文和现场协调，最终拉到2家赞助、到场80多人。",
+        "components": {
+          "具体经历": {
+            "present": false,
+            "by": "ai",
+            "evidence": [
+              "上学期"
+            ]
+          },
+          "自己的行动": {
+            "present": true,
+            "by": "program",
+            "evidence": [
+              "我负责"
+            ]
+          },
+          "结果": {
+            "present": false,
+            "by": "ai",
+            "evidence": [
+              "最终"
+            ]
+          },
+          "数字": {
+            "present": true,
+            "by": "program",
+            "evidence": [
+              "上学期"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "question": "关于「我负责组织了上学期的迎新活动，最」，能再说说你自己的那部分贡献吗？",
+      "answer": "我主要负责写推文和拉赞助，最终拉到2家赞助，推文阅读500多。",
+      "feedback": {
+        "comments": {
+          "切题": {
+            "text": "你围绕问题在回答，但开头没有直接回应问题要点，建议先一句结论再展开。",
+            "quote": "我主要负责写推文和拉赞助，最终拉"
+          },
+          "理由": {
+            "text": "目前缺少支撑观点的具体理由或事例，观众很难判断你说的是不是真的。",
+            "quote": "我主要负责写推文和拉赞助，最终拉"
+          },
+          "表达": {
+            "text": "表达可以更具体，把“我们”换成“我”，并补一个可核对的数字或结果。",
+            "quote": "我主要负责写推文和拉赞助，最终拉"
+          }
+        },
+        "suggestion": "先用一句结论回应问题，再讲一件具体的事：我做了什么、结果如何、有没有数字。"
+      },
+      "checks": {
+        "切题_quote_ok": true,
+        "切题_vague": false,
+        "理由_quote_ok": true,
+        "理由_vague": false,
+        "表达_quote_ok": true,
+        "表达_vague": false
+      },
+      "issues": [],
+      "retries": 0,
+      "components": {
+        "具体经历": {
+          "present": false,
+          "by": "ai",
+          "evidence": []
+        },
+        "自己的行动": {
+          "present": true,
+          "by": "program",
+          "evidence": [
+            "我 + 动作动词"
+          ]
+        },
+        "结果": {
+          "present": false,
+          "by": "ai",
+          "evidence": [
+            "最终"
+          ]
+        },
+        "数字": {
+          "present": false,
+          "by": "program",
+          "evidence": []
+        }
+      }
+    },
+    {
+      "question": "关于「我主要负责写推文和拉赞助，最终拉」，能再说说你自己的那部分贡献吗？",
+      "answer": "我参与了迎新晚会的策划，最后现场来了300人。",
+      "feedback": {
+        "comments": {
+          "切题": {
+            "text": "你围绕问题在回答，但开头没有直接回应问题要点，建议先一句结论再展开。",
+            "quote": "我参与了迎新晚会的策划，最后现场"
+          },
+          "理由": {
+            "text": "目前缺少支撑观点的具体理由或事例，观众很难判断你说的是不是真的。",
+            "quote": "我参与了迎新晚会的策划，最后现场"
+          },
+          "表达": {
+            "text": "表达可以更具体，把“我们”换成“我”，并补一个可核对的数字或结果。",
+            "quote": "我参与了迎新晚会的策划，最后现场"
+          }
+        },
+        "suggestion": "先用一句结论回应问题，再讲一件具体的事：我做了什么、结果如何、有没有数字。"
+      },
+      "checks": {
+        "切题_quote_ok": true,
+        "切题_vague": false,
+        "理由_quote_ok": true,
+        "理由_vague": false,
+        "表达_quote_ok": true,
+        "表达_vague": false
+      },
+      "issues": [],
+      "retries": 0,
+      "components": {
+        "具体经历": {
+          "present": false,
+          "by": "ai",
+          "evidence": []
+        },
+        "自己的行动": {
+          "present": true,
+          "by": "program",
+          "evidence": [
+            "我参与"
+          ]
+        },
+        "结果": {
+          "present": false,
+          "by": "ai",
+          "evidence": [
+            "最后"
+          ]
+        },
+        "数字": {
+          "present": true,
+          "by": "program",
+          "evidence": [
+            "300人"
+          ]
+        }
+      }
+    },
+    {
+      "question": "关于「我参与了迎新晚会的策划，最后现场」，能再说说你自己的那部分贡献吗？",
+      "answer": "我负责协调场地和志愿者，最后活动按时顺利结束。",
+      "feedback": {
+        "comments": {
+          "切题": {
+            "text": "你围绕问题在回答，但开头没有直接回应问题要点，建议先一句结论再展开。",
+            "quote": "我负责协调场地和志愿者，最后活动"
+          },
+          "理由": {
+            "text": "目前缺少支撑观点的具体理由或事例，观众很难判断你说的是不是真的。",
+            "quote": "我负责协调场地和志愿者，最后活动"
+          },
+          "表达": {
+            "text": "表达可以更具体，把“我们”换成“我”，并补一个可核对的数字或结果。",
+            "quote": "我负责协调场地和志愿者，最后活动"
+          }
+        },
+        "suggestion": "先用一句结论回应问题，再讲一件具体的事：我做了什么、结果如何、有没有数字。"
+      },
+      "checks": {
+        "切题_quote_ok": true,
+        "切题_vague": false,
+        "理由_quote_ok": true,
+        "理由_vague": false,
+        "表达_quote_ok": true,
+        "表达_vague": false
+      },
+      "issues": [],
+      "retries": 0,
+      "components": {
+        "具体经历": {
+          "present": false,
+          "by": "ai",
+          "evidence": []
+        },
+        "自己的行动": {
+          "present": true,
+          "by": "program",
+          "evidence": [
+            "我负责"
+          ]
+        },
+        "结果": {
+          "present": false,
+          "by": "ai",
+          "evidence": [
+            "最后"
+          ]
+        },
+        "数字": {
+          "present": false,
+          "by": "program",
+          "evidence": []
+        }
+      }
+    }
+  ],
+  "call_log": [
+    {
+      "ts": "12:22:19",
+      "kind": "question",
+      "input_summary": {
+        "round": 1
+      },
+      "output_summary": {
+        "followup_quote": "",
+        "followup_quote_ok": null
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "feedback",
+      "input_summary": {
+        "question": "先简单介绍一下你自己，尤其是和学生组织相关的一段经历。",
+        "answer": "我负责组织了上学期的迎新活动，最终有80多人参加，效果不错。",
+        "retries": 0
+      },
+      "output_summary": {
+        "issues": [],
+        "checks": {
+          "切题_quote_ok": true,
+          "切题_vague": false,
+          "理由_quote_ok": true,
+          "理由_vague": false,
+          "表达_quote_ok": true,
+          "表达_vague": false
+        }
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "question",
+      "input_summary": {
+        "round": 2
+      },
+      "output_summary": {
+        "followup_quote": "我负责组织了上学期的迎新活动，最",
+        "followup_quote_ok": true,
+        "followup_quote_reason": "ok"
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "feedback",
+      "input_summary": {
+        "question": "关于「我负责组织了上学期的迎新活动，最」，能再说说你自己的那部分贡献吗？",
+        "answer": "我主要负责写推文和拉赞助，最终拉到2家赞助，推文阅读500多。",
+        "retries": 0
+      },
+      "output_summary": {
+        "issues": [],
+        "checks": {
+          "切题_quote_ok": true,
+          "切题_vague": false,
+          "理由_quote_ok": true,
+          "理由_vague": false,
+          "表达_quote_ok": true,
+          "表达_vague": false
+        }
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "question",
+      "input_summary": {
+        "round": 3
+      },
+      "output_summary": {
+        "followup_quote": "我主要负责写推文和拉赞助，最终拉",
+        "followup_quote_ok": true,
+        "followup_quote_reason": "ok"
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "feedback",
+      "input_summary": {
+        "question": "关于「我主要负责写推文和拉赞助，最终拉」，能再说说你自己的那部分贡献吗？",
+        "answer": "我参与了迎新晚会的策划，最后现场来了300人。",
+        "retries": 0
+      },
+      "output_summary": {
+        "issues": [],
+        "checks": {
+          "切题_quote_ok": true,
+          "切题_vague": false,
+          "理由_quote_ok": true,
+          "理由_vague": false,
+          "表达_quote_ok": true,
+          "表达_vague": false
+        }
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "question",
+      "input_summary": {
+        "round": 4
+      },
+      "output_summary": {
+        "followup_quote": "我参与了迎新晚会的策划，最后现场",
+        "followup_quote_ok": true,
+        "followup_quote_reason": "ok"
+      }
+    },
+    {
+      "ts": "12:22:19",
+      "kind": "feedback",
+      "input_summary": {
+        "question": "关于「我参与了迎新晚会的策划，最后现场」，能再说说你自己的那部分贡献吗？",
+        "answer": "我负责协调场地和志愿者，最后活动按时顺利结束。",
+        "retries": 0
+      },
+      "output_summary": {
+        "issues": [],
+        "checks": {
+          "切题_quote_ok": true,
+          "切题_vague": false,
+          "理由_quote_ok": true,
+          "理由_vague": false,
+          "表达_quote_ok": true,
+          "表达_vague": false
+        }
+      }
+    }
+  ]
+}

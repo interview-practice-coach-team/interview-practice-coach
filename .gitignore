@@ -1,0 +1,26 @@
+# 本地密钥，绝不提交
+config.ini
+.streamlit/secrets.toml
+
+# 运行数据
+data/
+
+# 语音模型缓存（faster-whisper 下载的模型，体积大，不入库；默认缓存在 D:\面试陪练官\models）
+models/
+.cache/
+*.bin
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 备份文件
+*.json.bak
+
+# 测试临时文件
+tests/_tmp/
+
+# 公网隧道工具（首次运行自动下载，体积大，不入库）
+tools/

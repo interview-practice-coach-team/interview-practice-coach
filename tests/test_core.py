@@ -1,0 +1,244 @@
+"""核心逻辑的无界面自测：直接跑这个文件即可。
+
+    python tests/test_core.py
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from core import interview, storage
+from core import scenes
+from core.components import component_summary
+from core.llm import MockInterviewer, extract_json
+from core.verification import detect_vague_feedback, normalize_for_match, verify_quote
+
+
+def check(name: str, cond: bool, detail: str = ""):
+    status = "PASS" if cond else "FAIL"
+    print(f"[{status}] {name}" + (f"  -> {detail}" if detail else ""))
+    if not cond:
+        raise SystemExit(1)
+
+
+def test_verification():
+    print("== 引用核验 ==")
+    ok, reason = verify_quote("我做了这件事", "当时我做了这件事，很辛苦", min_len=4)
+    check("子串命中", ok and reason == "ok", reason)
+    ok, reason = verify_quote("我 做 了 这 件 事", "我做了这件事", min_len=4)
+    check("空白归一", ok, reason)
+    ok, reason = verify_quote("ＡＢＣ", "abc 是缩写", min_len=3)
+    check("全角转半角", ok, reason)
+    ok, reason = verify_quote("我", "我当时很紧张", min_len=4)
+    check("过短引用被拒", not ok and reason == "too_short", reason)
+    ok, reason = verify_quote("我根本没说过这句", "我说的是别的", min_len=4)
+    check("不存在的引用被拒", not ok and reason == "not_found", reason)
+    check("归一后去空白", normalize_for_match("我 做 了") == normalize_for_match("我做了"))
+
+
+def test_vague():
+    print("== 空泛拦截 ==")
+    vague, words = detect_vague_feedback("你回答得很好！")
+    check("纯表扬被判空泛", vague, str(words))
+    vague, words = detect_vague_feedback("很好，因为你举了具体的例子。")
+    check("有解释不被判空泛", not vague, str(words))
+    vague, words = detect_vague_feedback("你的表达可以更具体。")
+    check("无表扬词不触发", not vague, str(words))
+
+
+def test_json_extraction():
+    print("== 模型输出 JSON 抽取 ==")
+    check("代码围栏包裹", extract_json('```json\n{"a": 1}\n```') == {"a": 1})
+    check("前后夹杂文字", extract_json('好的，结果如下：{"a": 1} 以上') == {"a": 1})
+    try:
+        extract_json("没有 JSON")
+        check("无 JSON 抛错", False)
+    except ValueError:
+        check("无 JSON 抛错", True)
+
+
+def test_scenes():
+    print("== 场景配置 ==")
+    check("至少三个场景", len(scenes.list_scenes()) >= 3, str(scenes.list_scenes()))
+    sc = scenes.get_scene("学生组织面试")
+    check("场景字段完整", all(k in sc for k in ("tone", "focus", "openers", "followups", "few_shot")))
+    check("未知场景回退默认", scenes.get_scene("不存在的场景")["id"] == scenes.get_scene(scenes.DEFAULT_SCENE)["id"])
+    check("每类场景都有题库", all(scenes.get_scene(n)["openers"] for n in scenes.list_scenes()))
+
+
+def test_expression():
+    print("== 表情参考 ==")
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        print("opencv 未安装，跳过表情分析测试")
+        return
+    import numpy as np
+
+    from core import expression
+
+    res = expression.analyze_face(b"not an image")
+    check("无效图片不崩且给提示", res.get("face_detected") is False and "reason" in res, str(res))
+    ok, buf = cv2.imencode(".jpg", np.zeros((240, 320, 3), np.uint8))
+    res2 = expression.analyze_face(buf.tobytes())
+    check("空白图判无脸", res2.get("face_detected") is False, str(res2))
+    check("结果不包含图像数据", "image" not in res2 and "bytes" not in res2)
+
+
+def test_components():
+    print("== 成分检测 ==")
+    text = "我负责组织了3次招新活动，最终有50人参加。"
+    s = component_summary(text)
+    check("数字命中", s["数字"]["present"], str(s["数字"]["evidence"]))
+    check("行动命中", s["自己的行动"]["present"], str(s["自己的行动"]["evidence"]))
+    check("结果命中", s["结果"]["present"], str(s["结果"]["evidence"]))
+    check("数字由程序判定", s["数字"]["by"] == "program")
+    # AI 标注覆盖启发式（仅"具体经历"依赖 AI）
+    s2 = component_summary("只是帮忙搬了桌子。", ai_experience=True)
+    check("AI 标注覆盖经历", s2["具体经历"]["present"] is True and s2["具体经历"]["by"] == "ai")
+    s3 = component_summary("我最终完成了任务。")
+    check("结果由程序判定", s3["结果"]["present"] is True and s3["结果"]["by"] == "program")
+    s4 = component_summary("我性格开朗，所以适合这个组织。")
+    check("无结果标记不误判", s4["结果"]["present"] is False)
+
+
+def test_storage(tmpdir: Path):
+    print("== 存储与恢复 ==")
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""})
+    ok, msg = storage.save_record(record, str(tmpdir))
+    check("保存成功", ok, msg)
+    loaded, status = storage.load_record(str(tmpdir / f"{record['session_id']}.json"))
+    check("读回一致", loaded is not None and loaded["session_id"] == record["session_id"], status)
+
+    # 损坏文件 -> 从备份恢复
+    p = tmpdir / f"{record['session_id']}.json"
+    p.write_text("{ 这不是合法JSON", encoding="utf-8")
+    loaded2, status2 = storage.load_record(str(p))
+    check("损坏后从备份恢复", loaded2 is not None and status2 == "recovered_from_backup", status2)
+
+
+def test_full_mock_loop(tmpdir: Path):
+    print("== 完整闭环（样例模式）==")
+    interviewer = MockInterviewer()
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""})
+
+    for i in range(4):
+        nq = interview.generate_next_question(interviewer, record)
+        if i > 0:
+            check(f"第{i+1}轮追问引用核验通过", nq["check"].get("followup_quote_ok") is True, str(nq["check"]))
+        answer = "我负责组织了上学期的新生迎新活动，最终有80多人参加，效果不错。"
+        turn = interview.generate_feedback(interviewer, record, nq["question"], answer)
+        check(f"第{i+1}轮反馈引用全部通过", all(turn["checks"].get(f"{k}_quote_ok") for k in ("切题", "理由", "表达")), str(turn["checks"]))
+        check(f"第{i+1}轮无空泛", not any(turn["checks"].get(f"{k}_vague") for k in ("切题", "理由", "表达")))
+        record["rounds"].append(turn)
+
+    # 重答对比
+    before = component_summary(record["rounds"][0]["answer"])
+    interview.add_reanswer(record, 0, "我负责组织上学期新生迎新，拉了赞助并写了推文，最终到场80多人。")
+    after = record["rounds"][0]["reanswer"]["components"]
+    check("重答有前后对比", before is not None and after is not None)
+
+    ok, msg = storage.save_record(record, str(tmpdir))
+    check("整场训练落盘", ok, msg)
+    print(f"    落盘文件: {record['session_id']}.json, 轮次={len(record['rounds'])}, 调用记录={len(record['call_log'])}条")
+
+
+class FlakyInterviewer(MockInterviewer):
+    """第一次返回坏引用，第二次返回好引用，用于验证重试逻辑。"""
+
+    def __init__(self):
+        super().__init__()
+        self.tried = 0
+
+    def generate_feedback(self, scene, question, answer):
+        self.tried += 1
+        fb = super().generate_feedback(scene, question, answer)
+        if self.tried == 1:
+            fb["comments"]["切题"]["quote"] = "这句我根本没说过"
+        return fb
+
+
+def test_retry_on_bad_quote():
+    print("== 引用核验失败自动重试 ==")
+    iv = FlakyInterviewer()
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""})
+    turn = interview.generate_feedback(iv, record, "介绍一下你自己", "我负责组织活动，最终有80人参加。")
+    check("坏引用触发一次重试", turn["retries"] == 1, f"retries={turn['retries']}")
+    check("重试后引用通过", turn["checks"]["切题_quote_ok"] is True, str(turn["checks"]))
+    check("调用记录如实记下重试", record["call_log"][-1]["input_summary"]["retries"] == 1)
+
+
+def test_reanswer_and_summary():
+    print("== 重答完整反馈与训练总结 ==")
+    iv = MockInterviewer()
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""}, min_rounds=3)
+    for _ in range(3):
+        nq = interview.generate_next_question(iv, record)
+        turn = interview.generate_feedback(iv, record, nq["question"], "我负责组织活动，最终有80人参加。")
+        record["rounds"].append(turn)
+    entry = interview.add_reanswer(record, 0, "我负责组织迎新，统筹10名志愿者，最终到场80多人。", iv)
+    check("重答保存了完整反馈", "feedback" in entry and "切题" in entry["feedback"]["comments"])
+    check("重答核验通过", all(entry["checks"].get(f"{k}_quote_ok") for k in ("切题", "理由", "表达")))
+    s = interview.build_summary(record)
+    check("总结有每轮条目", len(s["items"]) == 3, str(len(s["items"])))
+    check("总结能统计缺失成分", isinstance(s["top_missing"], list))
+
+
+def test_asr_and_recorded_voice():
+    print("== 语音转写与录音节奏 ==")
+    import io
+    import math
+    import struct
+    import wave
+
+    from core import asr, voice
+
+    check("asr 模块可导入", isinstance(asr.available(), bool), str(asr.available()))
+    check("繁转简可用", asr.to_simplified("我覺得這個活動很好") == "我觉得这个活动很好", asr.to_simplified("我覺得這個活動很好"))
+    empty = asr.transcribe(b"")
+    check("空录音返回错误", "error" in empty, str(empty))
+
+    rate = 16000
+    samples = []
+    for i in range(int(rate * 1.5)):
+        t = i / rate
+        value = 0 if 0.5 < t < 0.9 else int(6000 * math.sin(2 * math.pi * 220 * t))
+        samples.append(value)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+    res = voice.analyze_recorded_audio(buf.getvalue(), reference_text="然后我觉得这个活动很好")
+    check("录音 WAV 可分析", "error" not in res, str(res))
+    check("能统计停顿", res.get("pause_count", 0) >= 1, str(res))
+    bad = voice.analyze_recorded_audio(b"not audio")
+    check("无效录音优雅失败", "error" in bad, str(bad))
+
+
+def main():
+    with tempfile.TemporaryDirectory() as td:
+        tmpdir = Path(td)
+        test_verification()
+        test_vague()
+        test_json_extraction()
+        test_scenes()
+        test_expression()
+        test_components()
+        test_storage(tmpdir)
+        test_full_mock_loop(tmpdir)
+        test_retry_on_bad_quote()
+        test_reanswer_and_summary()
+        test_asr_and_recorded_voice()
+        print("\nALL TESTS PASSED")
+
+
+if __name__ == "__main__":
+    main()

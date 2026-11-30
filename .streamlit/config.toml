@@ -1,0 +1,13 @@
+# Streamlit 运行配置：让应用可以被本机以外的设备访问。
+# 只包含服务端设置，不含任何密钥。
+[server]
+headless = true
+address = "0.0.0.0"
+port = 8501
+# 经公网隧道（trycloudflare 等）访问时域名与本地不同，
+# 关掉 CORS/XSRF 校验，否则页面会报 "Please wait..." 或 403。
+enableCORS = false
+enableXsrfProtection = false
+
+[browser]
+gatherUsageStats = false

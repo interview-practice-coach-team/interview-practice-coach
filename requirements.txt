@@ -1,0 +1,15 @@
+streamlit>=1.40
+requests>=2.31
+# 摄像头仪态参考（可选）：固定在 4.10，5.x 移除了内置 Haar 级联。
+# Windows 本机装完整版；Linux 云端装 headless 版，避免缺 libGL 导致导入失败。
+opencv-python==4.10.0.84 ; sys_platform == "win32"
+opencv-python-headless==4.10.0.84 ; sys_platform != "win32"
+# 摄像头仪态参考（可选）：MediaPipe 关键点，多帧采样算行为占比。
+# 只在 Windows 本机安装：Linux 上它会拉入带 GUI 依赖的 opencv-contrib-python，
+# 云端不装则自动回退到上面的 Haar 级联（只给布尔指标），不影响主流程。
+mediapipe>=0.10.14 ; sys_platform == "win32"
+# 语音转写（可选）：本地离线识别；av 固定 13.1，19.x 与 faster-whisper 1.2 不兼容
+faster-whisper>=1.0
+av==13.1.0
+# 繁体转简体（Whisper 中文常输出繁体）
+opencc-python-reimplemented>=0.1.7

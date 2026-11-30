@@ -1,0 +1,192 @@
+"""AI 服务层：真实调用（OpenAI 兼容）与离线样例模式。
+
+真实调用走 requests 直连，避免额外 SDK 依赖；响应里的 JSON 会做
+容错抽取（去掉代码围栏、取第一个花括号块）。没有密钥时自动退化为
+确定性的样例模式，保证整条流程离线可演示、可测试。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from . import scenes
+
+try:
+    import requests
+except ImportError:  # pragma: no cover
+    requests = None
+
+
+def extract_json(text: str) -> dict:
+    """从模型输出里容错抽取 JSON 对象。"""
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*(.*?)```", t, re.S)
+    if m:
+        t = m.group(1).strip()
+    start, end = t.find("{"), t.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        raise ValueError("输出中找不到 JSON 对象")
+    return json.loads(t[start : end + 1])
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class BaseInterviewer:
+    provider = "base"
+
+    def generate_feedback(
+        self, scene: str, question: str, answer: str, extra_instruction: str = ""
+    ) -> dict:
+        raise NotImplementedError
+
+    def generate_next_question(self, scene: str, history: list[dict]) -> dict:
+        raise NotImplementedError
+
+
+class OpenAICompatInterviewer(BaseInterviewer):
+    """OpenAI 兼容的 /chat/completions 客户端（DeepSeek、豆包、Moonshot 等通用）。"""
+
+    provider = "openai_compat"
+
+    def __init__(self, api_base: str, api_key: str, model: str, timeout: int = 30):
+        if not requests:
+            raise LLMError("缺少 requests 依赖")
+        self.api_base = api_base.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+
+    def _chat_json(self, system: str, user: str) -> dict:
+        url = f"{self.api_base}/chat/completions"
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0.4,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        last_error = None
+        for _ in range(2):
+            try:
+                resp = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
+            except requests.RequestException as exc:
+                last_error = exc
+                continue
+            if resp.status_code != 200:
+                # 显式按 UTF-8 解码并替换坏字节，避免错误体里的二进制/乱码进界面。
+                body = resp.content[:200].decode("utf-8", "replace")
+                if resp.status_code in (401, 403):
+                    raise LLMError(f"HTTP {resp.status_code}（密钥或权限问题，不重试）: {body}")
+                last_error = LLMError(f"HTTP {resp.status_code}: {body}")
+                continue
+            try:
+                content = resp.json()["choices"][0]["message"]["content"]
+                return extract_json(content)
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                # choices 为空列表 / 顶层不是对象 / 内容缺 JSON，都按可重试错误处理。
+                last_error = exc
+                continue
+        raise LLMError(f"调用失败：{last_error}")
+
+    def generate_feedback(
+        self, scene: str, question: str, answer: str, extra_instruction: str = ""
+    ) -> dict:
+        sc = scenes.get_scene(scene)
+        few_shot = ""
+        for ex in sc.get("few_shot", [])[:1]:
+            few_shot = (
+                "参考范例（仅演示格式；quote 必须逐字来自用户本次回答，不能照抄范例的 quote）：\n"
+                f"问题：{ex['question']}\n回答：{ex['answer']}\n"
+                "反馈：" + json.dumps(ex["feedback"], ensure_ascii=False) + "\n"
+            )
+        system = (
+            "你是\"面试陪练官\"里的面试官。用户正在准备【{scene}】。"
+            "教练风格：{tone}。反馈重点：{focus}。\n"
+            "你只输出一个 JSON 对象，不要输出任何其他文字。\n"
+            "结构：\n"
+            "{{\"comments\":{{\"切题\":{{\"text\":\"...\",\"quote\":\"...\"}},"
+            "\"理由\":{{\"text\":\"...\",\"quote\":\"...\"}},"
+            "\"表达\":{{\"text\":\"...\",\"quote\":\"...\"}}}},"
+            "\"experience\":true,\"suggestion\":\"...\"}}\n"
+            "{few_shot}"
+            "规则：1) 每个 quote 必须逐字复制用户本次回答里的原句，不能转述，也不能照抄范例里的 quote；"
+            "2) 禁止空泛评价（如\"很好\"\"不错\"），必须指出哪句话、缺什么、怎么改；"
+            "3) 至少一条评语要指出可改进处。"
+        ).format(scene=scene, tone=sc["tone"], focus=sc["focus"], few_shot=few_shot)
+        user = f"面试官提问：{question}\n用户回答：{answer}"
+        if extra_instruction:
+            # 核验失败后的定向重试：把程序发现的问题明确告诉模型，提高二次命中率。
+            user += f"\n注意：{extra_instruction}"
+        return self._chat_json(system, user)
+
+    def generate_next_question(self, scene: str, history: list[dict]) -> dict:
+        sc = scenes.get_scene(scene)
+        if not history:
+            user = "这是面试的开始，请给出第一道开场题。"
+        else:
+            lines = []
+            for turn in history:
+                lines.append(f"问：{turn['question']}")
+                lines.append(f"答：{turn['answer']}")
+            user = "以上是已进行的问答。请给出下一轮提问。\n" + "\n".join(lines)
+        system = (
+            "你是\"面试陪练官\"里的面试官。用户正在准备【{scene}】。"
+            "这类面试侧重：{focus}。"
+            "你只输出一个 JSON 对象："
+            "{{\"question\":\"...\",\"followup_quote\":\"...\"}}。\n"
+            "规则：若不是第一题，followup_quote 必须逐字复制上一轮用户回答里的原句，"
+            "表示你承接了上文；第一题 followup_quote 为空字符串。"
+        ).format(scene=scene, focus=sc["focus"])
+        return self._chat_json(system, user)
+
+
+class MockInterviewer(BaseInterviewer):
+    """离线样例模式：确定性、可复现，用于无密钥演示与自测。"""
+
+    provider = "mock"
+
+    def __init__(self):
+        self._counter = 0
+
+    def _pick_quote(self, answer: str) -> str:
+        t = (answer or "").strip()
+        if len(t) <= 4:
+            return t
+        return t[:16]
+
+    def generate_feedback(self, scene: str, question: str, answer: str) -> dict:
+        self._counter += 1
+        quote = self._pick_quote(answer)
+        return {
+            "comments": {
+                "切题": {"text": f"你围绕问题在回答，但开头没有直接回应问题要点，建议先一句结论再展开。", "quote": quote},
+                "理由": {"text": "目前缺少支撑观点的具体理由或事例，观众很难判断你说的是不是真的。", "quote": quote},
+                "表达": {"text": "表达可以更具体，把“我们”换成“我”，并补一个可核对的数字或结果。", "quote": quote},
+            },
+            "experience": False,
+            "suggestion": "先用一句结论回应问题，再讲一件具体的事：我做了什么、结果如何、有没有数字。",
+        }
+
+    def generate_next_question(self, scene: str, history: list[dict]) -> dict:
+        self._counter += 1
+        sc = scenes.get_scene(scene)
+        if not history:
+            return {"question": sc["openers"][0], "followup_quote": ""}
+        last = history[-1]
+        quote = self._pick_quote(last.get("answer", ""))
+        template = sc["followups"][self._counter % len(sc["followups"])]
+        return {"question": template.format(quote=quote), "followup_quote": quote}
+
+
+def build_interviewer(cfg: dict) -> BaseInterviewer:
+    if cfg.get("provider") == "openai_compat" and cfg.get("api_key"):
+        return OpenAICompatInterviewer(
+            cfg["api_base"], cfg["api_key"], cfg["model"], int(cfg.get("timeout", 30))
+        )
+    return MockInterviewer()
