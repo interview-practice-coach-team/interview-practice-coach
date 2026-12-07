@@ -4,7 +4,7 @@
 
 一个能追溯反馈依据的 AI 面试训练应用。面向大一学生准备社团、班委与学生组织面试。
 
-核心主张：AI 负责"说什么"，Python 负责"算不算数"。每一条反馈都必须引用回答原文，引用由程序校验；AI 的空泛表扬由程序拦下；重答前后用四项表达成分做可核对的对比。
+核心主张：AI 负责"说什么"，Python 负责"算不算数"。每一条反馈都必须引用回答原文，引用由程序校验；反馈指出具体做得好的地方和可加强之处，不生成综合分数；重答前后用四项表达成分做可核对的对比。
 
 ## 目录结构
 
@@ -18,8 +18,10 @@ core/
   llm.py                # 真实调用（OpenAI 兼容）+ 离线样例模式
   interview.py          # 流程控制：核验、重试、状态流转
   scenes.py             # 面试场景配置：开场题/追问/反馈侧重/语气
-  expression.py         # 摄像头 Haar 人脸/微笑检测（可选，face_tracker 的回退）
-  face_tracker.py       # 摄像头仪态参考（可选）：MediaPipe 关键点 + 多帧聚合
+  expression.py         # YuNet 人脸框检测；不可用时回退 Haar
+  face_tracker.py       # MediaPipe Face Landmarker 仪态指标 + 多帧聚合
+  live_face.py          # streamlit-webrtc 连续帧处理（只保存统计）
+  assets/               # YuNet 与 MediaPipe 官方模型文件
   asr.py                # 语音转写（可选）：faster-whisper 本地识别 + 繁转简
   voice.py              # 语音节奏分析（可选）：停顿/语速/口头禅
   verification.py       # 引用核验、空泛拦截
@@ -95,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 前两种都是"本机运行、链接临时"。要一个**长期固定、任何网络都能打开**的网址，把仓库推到 GitHub 后部署到 Streamlit Community Cloud 即可，免费。
 
 - 配置改由 **Streamlit Secrets** 提供（仓库里不放 `config.ini`），`core/config.py` 自动读取。
-- 依赖已按平台适配：Linux 云端用 `opencv-python-headless`，MediaPipe 只在 Windows 装，云端仪态参考自动回退 Haar。
+- 依赖已按平台适配：Linux 云端用 `opencv-python-headless`，MediaPipe 只在 Windows 装，云端仪态参考用 YuNet + Haar 回退。
 - 语音可正常使用；云端建议在 Secrets 里设 `[asr] model = "tiny"`，冷启动更快。
 - **限制**：云端文件系统是临时的，历史记录只在当次运行期间保留，休眠/重启后清空（会话内保存、读回、损坏恢复仍正常）。其余功能不受影响。
 
@@ -116,13 +118,15 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 
 场景配置决定开场题、追问方式、反馈侧重点和语气，并带一条 few-shot 反馈范例；引用核验、空泛拦截、成分对比这套引擎对所有场景通用。想加新场景，在 `scenes.py` 里加一段配置即可，不改核验代码。
 
-## 摄像头仪态参考（可选拓展）
+## 摄像头仪态参考
 
-作答时展开"仪态参考"，用摄像头连拍多张，程序把多帧聚合成行为占比：看镜头、低头、侧脸、微笑的帧占比。只记录指标，不保存照片。
+作答时展开"仪态参考"，可选择拍照采样或连续摄像头采样。程序把采样帧聚合为看镜头、低头、侧脸、微笑等占比；实时帧只在内存中分析，不保存照片或视频，训练记录只包含聚合数值。
 
-- 优先用 MediaPipe FaceMesh 提取 468 个关键点，用几何比例算微笑度、眼睛开合、头部偏航/俯仰；未安装 mediapipe 时回退到 OpenCV Haar 级联（只给"有/无"级别布尔指标）。
+- 优先用 MediaPipe Face Landmarker Tasks 提取面部关键点；关键点几何计算仍是经验指标，不用于情绪或能力判断。
+- MediaPipe 不可用时用 [OpenCV Zoo YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 检测人脸框，并用 Haar 级联提供有限的微笑/眼睛可见参考（YuNet 模型 MIT 许可），模型随项目放在 `core/assets/`。
+- 连续采样由 `streamlit-webrtc` 驱动，约每 0.3 秒分析一帧；摄像头需浏览器授权，跨网络部署时还依赖 WebRTC 网络连通性。
 - 只做客观、可解释的行为指标，不做"紧张/自信"之类的情绪判断；阈值是经验值，报告里如实说明。
-- 依赖 `opencv-python`（固定在 4.10）+ 可选 `mediapipe`。两者都未装时核心文字功能不受影响，仪态参考会提示不可用。
+- MediaPipe Face Landmarker 使用 [MediaPipe](https://github.com/google-ai-edge/mediapipe) 官方模型（Apache-2.0）；不可用时，核心文字流程不受影响，仪态参考自动降级。
 
 ## 语音节奏参考（可选拓展）
 
