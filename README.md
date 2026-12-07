@@ -1,5 +1,7 @@
 # 面试陪练官
 
+![offline-ci](https://github.com/tippingpoint2026git/interview-practice-coach/actions/workflows/ci.yml/badge.svg)
+
 一个能追溯反馈依据的 AI 面试训练应用。面向大一学生准备社团、班委与学生组织面试。
 
 核心主张：AI 负责"说什么"，Python 负责"算不算数"。每一条反馈都必须引用回答原文，引用由程序校验；AI 的空泛表扬由程序拦下；重答前后用四项表达成分做可核对的对比。
