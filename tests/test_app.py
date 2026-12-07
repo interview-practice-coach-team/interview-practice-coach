@@ -43,7 +43,7 @@ def main():
     at.text_input[0].set_value("候选人")
     at.text_input[1].set_value("练习结构化表达")
     at.number_input[0].set_value(3)
-    at.form_submit_button[0].click().run()
+    click(at, "开始训练")
     assert not at.exception, f"设置提交异常: {at.exception}"
     print("OK 设置完成，生成首题")
 
