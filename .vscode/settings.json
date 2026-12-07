@@ -1,0 +1,7 @@
+{
+  "files.encoding": "utf8",
+  "files.eol": "\n",
+  "python.testing.pytestEnabled": false,
+  "python.testing.unittestEnabled": false,
+  "terminal.integrated.defaultProfile.windows": "PowerShell"
+}

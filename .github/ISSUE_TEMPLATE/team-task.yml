@@ -1,0 +1,50 @@
+name: 团队任务
+description: 创建可分配给三名成员的项目任务
+title: "[任务] "
+body:
+  - type: dropdown
+    id: owner
+    attributes:
+      label: 负责人
+      options:
+        - 王皓翔
+        - 冯一恩
+        - 付渤文
+    validations:
+      required: true
+
+  - type: input
+    id: module
+    attributes:
+      label: 涉及模块
+      placeholder: 例如 app.py、core/verification.py、docs/项目报告.md
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: 任务目标
+      description: 写清楚这次要解决的问题和期望结果
+      placeholder: 完成后应当看到什么效果？
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收方式
+      description: 至少写一条可验证的完成标准
+      placeholder: |
+        - 示例：python tests/test_core.py 全部通过
+        - 示例：三人拉取后都能启动 app.py
+    validations:
+      required: true
+
+  - type: input
+    id: deadline
+    attributes:
+      label: 截止时间
+      placeholder: 例如 2026-12-10 18:00
+    validations:
+      required: false

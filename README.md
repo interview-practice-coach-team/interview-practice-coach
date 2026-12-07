@@ -44,6 +44,16 @@ samples/demo_record.json# 一次样例训练的落盘记录
 4. 启动：`streamlit run app.py`
 5. 自测：`python tests/test_core.py`
 
+## 三人协作与答辩
+
+仓库已经包含 GitHub Actions 离线测试、Issue/PR 模板、VS Code Live Share 推荐扩展和 Codespaces 配置。
+
+- 三人实时共同编辑：使用 VS Code 的 Live Share 扩展。
+- 日常代码合并：每人建立功能分支，通过 Pull Request 合并到 `main`。
+- 最终答辩：优先部署到 Streamlit Community Cloud，并准备本地 Mock 模式和公网隧道作为备用。
+
+完整操作、文件归属、合并规则和答辩双保险见 **`docs/团队协作与答辩部署.md`**。
+
 ## 让组员/答辩评委访问（不在同一网络也能用）
 
 先分清两种场景：

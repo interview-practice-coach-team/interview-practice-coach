@@ -1,0 +1,49 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "安装项目依赖",
+      "type": "shell",
+      "command": "python",
+      "args": [
+        "-m",
+        "pip",
+        "install",
+        "-r",
+        "requirements.txt"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "启动面试陪练官",
+      "type": "shell",
+      "command": "python",
+      "args": [
+        "-m",
+        "streamlit",
+        "run",
+        "app.py"
+      ],
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "运行核心测试",
+      "type": "shell",
+      "command": "python",
+      "args": [
+        "tests/test_core.py"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "运行界面流程测试",
+      "type": "shell",
+      "command": "python",
+      "args": [
+        "tests/test_app.py"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}
