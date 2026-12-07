@@ -80,6 +80,10 @@ if "error" not in st.session_state:
     st.session_state.error = None
 if "face_shots" not in st.session_state:
     st.session_state.face_shots = []
+if "live_face_stats" not in st.session_state:
+    st.session_state.live_face_stats = None
+if "face_live_epoch" not in st.session_state:
+    st.session_state.face_live_epoch = 0
 if "success_msg" not in st.session_state:
     st.session_state.success_msg = None
 if "review_status" not in st.session_state:
@@ -111,11 +115,52 @@ def highlight_answer(answer: str, quotes: list[str]) -> str:
 
 
 def attach_face_stats(turn: dict) -> None:
-    """把本轮拍摄的多帧仪态聚合结果写入 turn，并清空拍摄缓存。"""
+    """把本轮仪态聚合结果写入 turn，并清空采样缓存。"""
+    live_stats = st.session_state.get("live_face_stats")
     shots = st.session_state.get("face_shots") or []
-    if shots:
+    if live_stats and live_stats.get("frames", 0):
+        turn["face_stats"] = live_stats
+    elif shots:
         turn["face_stats"] = face_tracker.summarize(shots)
-        st.session_state.face_shots = []
+    st.session_state.face_shots = []
+    clear_face_reference()
+
+
+def clear_face_reference() -> None:
+    st.session_state.face_shots = []
+    st.session_state.live_face_stats = None
+    st.session_state.face_live_epoch += 1
+
+
+@st.fragment(run_every=1)
+def render_live_face_panel(epoch: int) -> None:
+    try:
+        from streamlit_webrtc import webrtc_streamer
+
+        from core.live_face import LiveFaceProcessor
+    except ImportError:
+        st.info("连续采样依赖尚未安装；运行 `pip install -r requirements.txt` 后重启应用。")
+        return
+
+    ctx = webrtc_streamer(
+        key=f"face_live_stream_{epoch}",
+        video_processor_factory=LiveFaceProcessor,
+        media_stream_constraints={"video": True, "audio": False},
+    )
+    if ctx.video_processor is None:
+        st.caption("启动摄像头后，每秒采样约 3 帧；只保留统计指标，不保存视频或照片。")
+        return
+
+    stats = ctx.video_processor.snapshot()
+    st.session_state.live_face_stats = stats
+    st.caption(
+        f"已采样 {stats['frames']} 帧 · 检测到人脸 {_pct(stats['face_present_ratio'])} · "
+        f"看镜头 {_pct(stats['looking_ratio'])} · 低头 {_pct(stats['head_down_ratio'])} · "
+        f"微笑 {_pct(stats['smile_frame_ratio'])}"
+    )
+    if stats.get("face_detector"):
+        st.caption(f"当前人脸检测：{stats['face_detector']}")
+    st.caption("实时帧仅在内存中分析；提交回答时只保存聚合指标。")
 
 
 def _pct(ratio) -> str:
@@ -145,7 +190,7 @@ def _frame_desc(res: dict) -> str:
 def reset():
     for key in ("record", "stage", "current_question", "current_turn", "error", "success_msg", "review_status", "voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
         st.session_state[key] = None if key != "stage" else "setup"
-    st.session_state.face_shots = []
+    clear_face_reference()
 
 
 st.sidebar.title("面试陪练官")
@@ -219,7 +264,7 @@ def component_table(components: dict):
 
 
 def render_feedback(turn: dict):
-    """统一渲染三项评语、引用、空泛提示与偏离主题提示。"""
+    """按优点与改进点分组展示带原文引用的结构化反馈。"""
     comments = turn.get("feedback", {}).get("comments", {})
     answer = turn.get("answer", "")
     quotes = [c.get("quote", "") for c in comments.values() if isinstance(c, dict)]
@@ -230,20 +275,55 @@ def render_feedback(turn: dict):
     qtext = qcomment.get("text", "") if qcomment else ""
     if any(k in qtext for k in ("偏离", "跑题", "没有回应", "未回应", "答非所问", "偏题")):
         st.warning("疑似偏离主题：请紧扣问题重新组织回答")
-    for key in ("切题", "理由", "表达"):
-        c = comments.get(key)
-        if not isinstance(c, dict):
+    checks = turn.get("checks", {})
+    groups = (
+        ("做得好的地方", "strength"),
+        ("可以加强的地方", "improvement"),
+        ("未分类的反馈", None),
+    )
+    for title, kind in groups:
+        selected = []
+        for key in ("切题", "理由", "表达"):
+            comment = comments.get(key)
+            if not isinstance(comment, dict):
+                continue
+            comment_kind = comment.get("kind")
+            matches = (
+                comment_kind == kind
+                if kind is not None
+                else comment_kind not in ("strength", "improvement")
+            )
+            if matches:
+                selected.append((key, comment))
+        if not selected:
             continue
-        qok = turn.get("checks", {}).get(f"{key}_quote_ok")
-        vague = turn.get("checks", {}).get(f"{key}_vague")
-        st.markdown(f"**{key}**" + (" 引用核验通过" if qok else " 引用核验失败"))
-        st.write(c.get("text", ""))
-        if c.get("quote"):
-            st.markdown(f"> 引用的原话：**{c.get('quote')}**")
-        if vague:
-            st.warning("该条为空泛表扬，已被程序拦下要求重写")
+        st.markdown(f"**{title}**")
+        for key, c in selected:
+            qok = checks.get(f"{key}_quote_ok")
+            vague = checks.get(f"{key}_vague")
+            kind_valid = checks.get(f"{key}_kind_valid")
+            status = "引用核验通过" if qok is True else "引用核验失败" if qok is False else "引用核验未记录"
+            st.markdown(f"**{key}** · {status}")
+            st.write(c.get("text", ""))
+            if c.get("quote"):
+                st.markdown(f"> 引用的原话：**{c.get('quote')}**")
+            if vague:
+                st.warning("该条为空泛表扬，已被程序拦下要求重写")
+            if kind_valid is False:
+                st.warning("反馈类型未通过核验，请结合原文谨慎参考")
+    if turn.get("issues"):
+        st.warning("仍有反馈核验项未通过：" + "；".join(turn["issues"]))
     if turn.get("feedback", {}).get("suggestion"):
         st.markdown("**修改建议**：" + turn["feedback"]["suggestion"])
+    target_result = turn.get("feedback", {}).get("practice_target_result")
+    if isinstance(target_result, dict):
+        st.markdown(f"**本次练习目标：{target_result.get('status', '无法判断')}**")
+        if target_result.get("note"):
+            st.write(target_result["note"])
+        if target_result.get("quote"):
+            st.markdown(f"> 回答依据：**{target_result['quote']}**")
+        elif target_result.get("status") == "尚未看到":
+            st.caption("这次回答中没有找到体现该目标的原句。")
     if turn.get("retries"):
         st.caption(f"本次反馈经历了 {turn['retries']} 次重试")
 
@@ -338,27 +418,37 @@ elif st.session_state.stage in ("answering", "feedback"):
 
     if st.session_state.stage == "answering":
         with st.expander("仪态参考（可选，需摄像头）"):
-            st.caption("可连续拍多张，程序聚合成行为占比；只记录指标，不保存照片。")
-            photo = st.camera_input("拍一张参考照", key="face_shot")
-            if photo is not None:
-                res = face_tracker.analyze_frame(photo.getvalue())
-                if res.get("face_detected"):
-                    st.session_state.face_shots.append(res)
-                    st.markdown(f"本张：{_frame_desc(res)}")
-                else:
-                    st.caption(res.get("reason") or "表情参考不可用")
-            shots = st.session_state.get("face_shots") or []
-            if shots:
-                stats = face_tracker.summarize(shots)
-                st.markdown(f"**已拍 {len(shots)} 张**")
-                st.caption(
-                    f"看镜头 {_pct(stats.get('looking_ratio'))} · "
-                    f"低头 {_pct(stats.get('head_down_ratio'))} · "
-                    f"微笑 {_pct(stats.get('smile_frame_ratio'))}"
-                )
-                if st.button("清除重拍", key="clear_face_shots"):
-                    st.session_state.face_shots = []
-                    st.rerun()
+            sampling_mode = st.radio(
+                "采样方式",
+                ("拍照采样", "连续摄像头"),
+                key="face_sampling_mode",
+                horizontal=True,
+                on_change=clear_face_reference,
+            )
+            if sampling_mode == "连续摄像头":
+                render_live_face_panel(st.session_state.face_live_epoch)
+            else:
+                st.caption("可连续拍多张，程序聚合成行为占比；只记录指标，不保存照片。")
+                photo = st.camera_input("拍一张参考照", key="face_shot")
+                if photo is not None:
+                    res = face_tracker.analyze_frame(photo.getvalue())
+                    if res.get("face_detected"):
+                        st.session_state.face_shots.append(res)
+                        st.markdown(f"本张：{_frame_desc(res)}")
+                    else:
+                        st.caption(res.get("reason") or "表情参考不可用")
+                shots = st.session_state.get("face_shots") or []
+                if shots:
+                    stats = face_tracker.summarize(shots)
+                    st.markdown(f"**已拍 {len(shots)} 张**")
+                    st.caption(
+                        f"看镜头 {_pct(stats.get('looking_ratio'))} · "
+                        f"低头 {_pct(stats.get('head_down_ratio'))} · "
+                        f"微笑 {_pct(stats.get('smile_frame_ratio'))}"
+                    )
+                    if st.button("清除重拍", key="clear_face_shots"):
+                        clear_face_reference()
+                        st.rerun()
         mode = rec.get("input_mode", "文字输入")
         round_no = len(rec["rounds"])
         if mode == "口头回答":
@@ -453,6 +543,7 @@ elif st.session_state.stage in ("answering", "feedback"):
     else:
         turn = st.session_state.current_turn
         st.markdown("### 结构化反馈")
+        st.caption("不生成综合分数；每条反馈都对应回答原文，并区分做得好与可加强之处。")
         render_feedback(turn)
 
         st.markdown("### 表达成分")
@@ -474,24 +565,59 @@ elif st.session_state.stage in ("answering", "feedback"):
                     turn["voice_check"] = {k: v for k, v in res.items() if k != "error"}
 
         st.markdown("### 重答此题（前后对比）")
+        improvement_targets = [
+            comment.get("text", "").strip()
+            for comment in turn.get("feedback", {}).get("comments", {}).values()
+            if isinstance(comment, dict)
+            and comment.get("kind") == "improvement"
+            and comment.get("text", "").strip()
+        ][:2]
         with st.form("reanswer_form"):
+            target_index = -1
+            if improvement_targets:
+                target_index = st.selectbox(
+                    "这次想重点练哪一条？",
+                    options=[-1, *range(len(improvement_targets))],
+                    index=1,
+                    format_func=lambda i: "不指定目标" if i < 0 else improvement_targets[i],
+                    key="reanswer_target",
+                )
             new_answer = st.text_area("再答一遍", height=100, key="reanswer_input")
             do_reanswer = st.form_submit_button("提交重答")
         if do_reanswer and new_answer.strip():
-            interview.add_reanswer(rec, len(rec["rounds"]) - 1, new_answer, interviewer)
+            selected_target = (
+                improvement_targets[target_index] if target_index >= 0 else ""
+            )
+            try:
+                with st.spinner("正在核对重答反馈…"):
+                    interview.add_reanswer(
+                        rec,
+                        len(rec["rounds"]) - 1,
+                        new_answer,
+                        interviewer,
+                        practice_target=selected_target,
+                    )
+            except LLMError as exc:
+                st.session_state.error = f"重答反馈生成失败：{exc}（原记录已保留，可重试）"
             st.rerun()
-        if turn.get("reanswer"):
-            rea = turn["reanswer"]
-            col1, col2 = st.columns(2)
-            with col1:
-                st.caption("第一次回答")
-                component_table(turn["components"])
-            with col2:
-                st.caption("重答")
-                component_table(rea["components"])
-            if rea.get("feedback"):
-                st.markdown("### 重答反馈")
-                render_feedback({"feedback": rea["feedback"], "checks": rea.get("checks", {}), "retries": 0})
+        reanswers = turn.get("reanswers") or ([turn["reanswer"]] if turn.get("reanswer") else [])
+        if reanswers:
+            st.caption("第一次回答的成分")
+            component_table(turn["components"])
+            for attempt, rea in enumerate(reanswers, 1):
+                with st.expander(f"第 {attempt} 次重答", expanded=attempt == len(reanswers)):
+                    if rea.get("practice_target"):
+                        st.caption(f"练习目标：{rea['practice_target']}")
+                    st.markdown(f"**重答内容**：{rea.get('reanswer', '')}")
+                    component_table(rea.get("components", {}))
+                    if rea.get("feedback"):
+                        render_feedback({
+                            "answer": rea.get("reanswer", ""),
+                            "feedback": rea["feedback"],
+                            "checks": rea.get("checks", {}),
+                            "issues": rea.get("issues", []),
+                            "retries": rea.get("retries", 0),
+                        })
 
         done_rounds = len([t for t in rec["rounds"] if "answer" in t])
         c1, c2 = st.columns(2)
@@ -507,7 +633,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                 st.session_state.success_msg = "下一题已准备好"
                 for _k in ("voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
                     st.session_state[_k] = None
-                st.session_state.face_shots = []
+                clear_face_reference()
                 st.rerun()
         with c2:
             if st.button("结束并保存", disabled=done_rounds < int(rec.get("min_rounds", cfg["min_rounds"]))):
@@ -552,12 +678,20 @@ elif st.session_state.stage == "review":
         st.markdown(f"**问题**：{t.get('question', '')}")
         render_feedback(t)
         component_table(t.get("components", {}))
-        rea = t.get("reanswer")
-        if rea:
-            st.caption("重答")
+        reanswers = t.get("reanswers") or ([t["reanswer"]] if t.get("reanswer") else [])
+        for attempt, rea in enumerate(reanswers, 1):
+            st.markdown(f"**第 {attempt} 次重答**")
+            if rea.get("practice_target"):
+                st.caption(f"练习目标：{rea['practice_target']}")
             st.markdown(f"**重答**：{rea.get('reanswer', '')}")
             if rea.get("feedback"):
-                render_feedback({"feedback": rea["feedback"], "checks": rea.get("checks", {}), "retries": 0})
+                render_feedback({
+                    "answer": rea.get("reanswer", ""),
+                    "feedback": rea["feedback"],
+                    "checks": rea.get("checks", {}),
+                    "issues": rea.get("issues", []),
+                    "retries": rea.get("retries", 0),
+                })
             component_table(rea.get("components", {}))
     render_summary(rec)
     c1, c2 = st.columns(2)

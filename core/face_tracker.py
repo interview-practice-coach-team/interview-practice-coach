@@ -1,21 +1,21 @@
-"""仪态参考（可选拓展）：多帧采样 + 客观、可解释的行为指标。
+"""仪态参考：采样帧 + 客观、可解释的行为指标。
 
 与语音节奏同一套哲学：只测可测量的行为，不做情绪判断。
-优先用 MediaPipe FaceMesh 提取 468 个关键点，再用几何比例算出
+优先用 MediaPipe Face Landmarker 提取面部关键点，再用几何比例算出
 微笑度、眼睛开合、头部偏航/俯仰；未安装 mediapipe 时回退到
-OpenCV Haar 级联（只给"有/无"级别的布尔指标）。
+YuNet + OpenCV Haar（只给有限的行为参考）。
 
 单帧分析 + FaceStatsAccumulator 多帧聚合，输出"帧占比"级别的
-行为报告，比单张快照信息量大，且每个指标都由可解释的公式算出。
+行为报告，且每个指标都由可解释的公式算出。
 
-局限（如实说明）：这里的"占比"是"拍摄的参考照中的帧占比"，不是
-连续视频的时间占比；最长低头秒数、眨眼频率这类时间指标需要连续
-视频流（streamlit-webrtc 或浏览器端模型），列为后续改进。
+连续摄像头采样使用限频帧聚合；静态拍照模式的占比只代表用户主动拍摄的帧。
 """
 
 from __future__ import annotations
 
 import math
+from pathlib import Path
+from threading import Lock
 
 # 经验阈值（用脸宽归一化后的比例）。这些是标定起点，不是学术结论，
 # 报告里需如实写明"经验阈值 + 标定样本"，不宣称有情绪识别依据。
@@ -24,7 +24,7 @@ EAR_CLOSED = 0.20    # 眼睛开合度低于此值视为闭眼
 YAW_SIDE = 0.16      # |偏航| 超过此值视为侧脸
 PITCH_DOWN = 0.32    # 俯仰超过此值视为明显低头
 
-# MediaPipe FaceMesh 关键点索引（官方 468 点拓扑）
+# MediaPipe 面部关键点索引（Face Mesh 拓扑）
 LM_NOSE = 1
 LM_LEFT_EYE_OUT = 33
 LM_LEFT_EYE_IN = 133
@@ -40,15 +40,21 @@ LM_CHEEK_L = 234
 LM_CHEEK_R = 454
 
 _face_mesh = None
+_face_landmarker = None
+_engine_lock = Lock()
+_ASSET_DIR = Path(__file__).resolve().parent / "assets"
+_FACE_LANDMARKER_MODEL = _ASSET_DIR / "face_landmarker.task"
 
 
 def available() -> bool:
-    """MediaPipe 是否可用（决定引擎是 mediapipe 还是 haar 回退）。"""
+    """MediaPipe 关键点引擎是否可用。"""
     try:
-        import mediapipe  # noqa: F401
-        return True
+        import mediapipe as mp
     except ImportError:
         return False
+    return (
+        hasattr(mp, "tasks") and _FACE_LANDMARKER_MODEL.is_file()
+    ) or hasattr(mp, "solutions")
 
 
 def _dist(a: tuple, b: tuple) -> float:
@@ -56,21 +62,36 @@ def _dist(a: tuple, b: tuple) -> float:
 
 
 def _get_face_mesh():
-    global _face_mesh
-    if _face_mesh is None:
-        import mediapipe as mp
+    global _face_mesh, _face_landmarker
+    with _engine_lock:
+        if _face_landmarker is not None:
+            return _face_landmarker
+        if _face_mesh is None:
+            import mediapipe as mp
 
-        _face_mesh = mp.solutions.face_mesh.FaceMesh(
-            static_image_mode=True,
-            max_num_faces=1,
-            refine_landmarks=False,
-            min_detection_confidence=0.5,
-        )
-    return _face_mesh
+            if hasattr(mp, "tasks") and _FACE_LANDMARKER_MODEL.is_file():
+                options = mp.tasks.vision.FaceLandmarkerOptions(
+                    base_options=mp.tasks.BaseOptions(
+                        model_asset_path=str(_FACE_LANDMARKER_MODEL)
+                    ),
+                    running_mode=mp.tasks.vision.RunningMode.IMAGE,
+                    num_faces=1,
+                )
+                _face_landmarker = mp.tasks.vision.FaceLandmarker.create_from_options(options)
+                return _face_landmarker
+
+            _face_mesh = mp.solutions.face_mesh.FaceMesh(
+                static_image_mode=True,
+                max_num_faces=1,
+                refine_landmarks=False,
+                min_detection_confidence=0.5,
+            )
+        return _face_mesh
 
 
 def _mediapipe_frame(image_bytes: bytes) -> dict:
     import cv2
+    import mediapipe as mp
     import numpy as np
 
     arr = np.frombuffer(image_bytes, np.uint8)
@@ -78,11 +99,23 @@ def _mediapipe_frame(image_bytes: bytes) -> dict:
     if img is None:
         return {"face_detected": False, "reason": "图片无法解析"}
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    results = _get_face_mesh().process(rgb)
-    if not results.multi_face_landmarks:
-        return {"face_detected": False, "reason": "未检测到人脸：请正对摄像头、保证光线充足"}
-
-    lm = results.multi_face_landmarks[0].landmark
+    landmarker = _get_face_mesh()
+    with _engine_lock:
+        is_tasks_api = _face_landmarker is not None
+        if is_tasks_api:
+            results = landmarker.detect(
+                mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            )
+        else:
+            results = landmarker.process(rgb)
+    if is_tasks_api:
+        if not results.face_landmarks:
+            return {"face_detected": False, "reason": "未检测到人脸：请正对摄像头、保证光线充足"}
+        lm = results.face_landmarks[0]
+    else:
+        if not results.multi_face_landmarks:
+            return {"face_detected": False, "reason": "未检测到人脸：请正对摄像头、保证光线充足"}
+        lm = results.multi_face_landmarks[0].landmark
     pts = {
         i: (lm[i].x, lm[i].y)
         for i in (
@@ -143,6 +176,7 @@ def _haar_frame(image_bytes: bytes) -> dict:
         "face_detected": bool(res.get("face_detected")),
         "smile": bool(res.get("smile")),
         "looking_at_camera": bool(res.get("looking_at_camera")),
+        "face_detector": res.get("face_detector"),
         "head_down": None,  # Haar 无朝向信息，不计入
         "side_face": None,
         "smile_ratio": None,

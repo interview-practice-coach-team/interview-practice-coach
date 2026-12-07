@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.face_tracker import FaceStatsAccumulator, analyze_frame, summarize
+from core.face_tracker import FaceStatsAccumulator, analyze_frame, available, summarize
 
 
 def test_empty_input():
@@ -53,9 +53,23 @@ def test_summarize_empty():
     assert s["face_present_ratio"] == 0.0
 
 
+def test_face_landmarker_runtime():
+    if not available():
+        return
+    import cv2
+    import numpy as np
+
+    ok, image = cv2.imencode(".png", np.zeros((160, 160, 3), dtype=np.uint8))
+    assert ok
+    result = analyze_frame(image.tobytes())
+    assert result["engine"] == "mediapipe"
+    assert result["face_detected"] is False
+
+
 if __name__ == "__main__":
     test_empty_input()
     test_accumulator_ratios()
     test_summarize_engine()
     test_summarize_empty()
+    test_face_landmarker_runtime()
     print("FACE TRACKER TESTS PASSED")

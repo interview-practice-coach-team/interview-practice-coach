@@ -1,11 +1,44 @@
-"""摄像头表情参考（可选拓展）。
+"""摄像头人脸框与有限表情参考。
 
 只输出客观、可解释的指标：是否检测到人脸、是否有微笑、是否双眼可见
 （近似"看镜头"）。本地推理、不保存人脸图像、只存数值特征，不做情绪判断。
-OpenCV 4.10（GitHub 开源项目）内置 Haar 级联，离线可用、无需云端 API。
+优先使用 OpenCV Zoo YuNet 检测人脸框，并用内置 Haar 级联给出有限参考。
+推理在本地完成，不依赖云端 API。
 """
 
 from __future__ import annotations
+
+from pathlib import Path
+from threading import Lock
+
+_YUNET_MODEL = Path(__file__).resolve().parent / "assets" / "face_detection_yunet_2023mar.onnx"
+_yunet_detector = None
+_yunet_size = None
+_yunet_lock = Lock()
+
+
+def _yunet_faces(cv2, image):
+    """用 YuNet 找脸框；模型或 OpenCV DNN 不可用时交给 Haar 回退。"""
+    global _yunet_detector, _yunet_size
+    if not _YUNET_MODEL.is_file():
+        return None
+
+    height, width = image.shape[:2]
+    size = (width, height)
+    with _yunet_lock:
+        try:
+            if _yunet_detector is None:
+                _yunet_detector = cv2.FaceDetectorYN.create(
+                    str(_YUNET_MODEL), "", size, 0.7, 0.3, 5000
+                )
+                _yunet_size = size
+            elif _yunet_size != size:
+                _yunet_detector.setInputSize(size)
+                _yunet_size = size
+            _, faces = _yunet_detector.detect(image)
+        except cv2.error:
+            return None
+    return [] if faces is None else faces
 
 
 def analyze_face(image_bytes: bytes) -> dict:
@@ -26,15 +59,26 @@ def analyze_face(image_bytes: bytes) -> dict:
     smile_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_smile.xml")
     eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml")
 
-    faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60))
+    faces = _yunet_faces(cv2, img)
+    detector = "yunet"
+    if faces is None:
+        faces = face_cascade.detectMultiScale(
+            gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60)
+        )
+        detector = "haar"
     if len(faces) == 0:
         return {
             "available": True,
             "face_detected": False,
+            "face_detector": detector,
             "summary": "未检测到人脸：请正对摄像头、保证光线充足。",
         }
 
-    x, y, w, h = faces[0]
+    if detector == "yunet":
+        x, y, w, h = max(faces, key=lambda face: face[2] * face[3])[:4]
+    else:
+        x, y, w, h = max(faces, key=lambda face: face[2] * face[3])
+    x, y, w, h = (int(value) for value in (x, y, w, h))
     roi = gray[y : y + h, x : x + w]
     smiles = smile_cascade.detectMultiScale(roi, scaleFactor=1.8, minNeighbors=20, minSize=(25, 25))
     eyes = eye_cascade.detectMultiScale(roi, scaleFactor=1.1, minNeighbors=6, minSize=(20, 20))
@@ -48,6 +92,7 @@ def analyze_face(image_bytes: bytes) -> dict:
     return {
         "available": True,
         "face_detected": True,
+        "face_detector": detector,
         "smile": smiling,
         "looking_at_camera": looking,
         "faces": int(len(faces)),

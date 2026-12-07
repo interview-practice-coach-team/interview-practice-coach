@@ -98,6 +98,13 @@ class OpenAICompatInterviewer(BaseInterviewer):
         self, scene: str, question: str, answer: str, extra_instruction: str = ""
     ) -> dict:
         sc = scenes.get_scene(scene)
+        has_practice_target = "【本次练习目标】" in extra_instruction
+        practice_target_schema = (
+            ',"practice_target_result":{"status":"已体现|部分体现|尚未看到|无法判断",'
+            '"note":"说明判断依据或缺少的行为","quote":"支持判断的回答原句；尚未看到或无法判断时为空"}'
+            if has_practice_target
+            else ""
+        )
         few_shot = ""
         for ex in sc.get("few_shot", [])[:1]:
             few_shot = (
@@ -110,15 +117,28 @@ class OpenAICompatInterviewer(BaseInterviewer):
             "教练风格：{tone}。反馈重点：{focus}。\n"
             "你只输出一个 JSON 对象，不要输出任何其他文字。\n"
             "结构：\n"
-            "{{\"comments\":{{\"切题\":{{\"text\":\"...\",\"quote\":\"...\"}},"
-            "\"理由\":{{\"text\":\"...\",\"quote\":\"...\"}},"
-            "\"表达\":{{\"text\":\"...\",\"quote\":\"...\"}}}},"
-            "\"experience\":true,\"suggestion\":\"...\"}}\n"
+            "{{\"comments\":{{\"切题\":{{\"kind\":\"strength\",\"text\":\"...\",\"quote\":\"...\"}},"
+            "\"理由\":{{\"kind\":\"improvement\",\"text\":\"...\",\"quote\":\"...\"}},"
+            "\"表达\":{{\"kind\":\"improvement\",\"text\":\"...\",\"quote\":\"...\"}}}},"
+            "\"experience\":true,\"suggestion\":\"...\"{practice_target_schema}}}\n"
             "{few_shot}"
             "规则：1) 每个 quote 必须逐字复制用户本次回答里的原句，不能转述，也不能照抄范例里的 quote；"
-            "2) 禁止空泛评价（如\"很好\"\"不错\"），必须指出哪句话、缺什么、怎么改；"
-            "3) 至少一条评语要指出可改进处。"
-        ).format(scene=scene, tone=sc["tone"], focus=sc["focus"], few_shot=few_shot)
+            "2) 每条评语的 kind 只能是 strength 或 improvement，至少各有一条；"
+            "3) strength 要具体说明引用内容为什么有效，禁止空泛夸赞；"
+            "4) improvement 要指出引用内容还缺什么，并给出可操作的改进方向；"
+            "5) 不生成分数、星级、排名或总体等级，不评价人格、情绪或面部仪态。"
+        ).format(
+            scene=scene,
+            tone=sc["tone"],
+            focus=sc["focus"],
+            few_shot=few_shot,
+            practice_target_schema=practice_target_schema,
+        )
+        if has_practice_target:
+            system += (
+                "6) 对本次练习目标，只能返回已体现、部分体现、尚未看到或无法判断；"
+                "已体现或部分体现必须引用新回答中的原句，另两种状态的 quote 必须为空。"
+            )
         user = f"面试官提问：{question}\n用户回答：{answer}"
         if extra_instruction:
             # 核验失败后的定向重试：把程序发现的问题明确告诉模型，提高二次命中率。
@@ -160,17 +180,42 @@ class MockInterviewer(BaseInterviewer):
             return t
         return t[:16]
 
-    def generate_feedback(self, scene: str, question: str, answer: str) -> dict:
+    def generate_feedback(
+        self, scene: str, question: str, answer: str, extra_instruction: str = ""
+    ) -> dict:
         self._counter += 1
         quote = self._pick_quote(answer)
         return {
             "comments": {
-                "切题": {"text": f"你围绕问题在回答，但开头没有直接回应问题要点，建议先一句结论再展开。", "quote": quote},
-                "理由": {"text": "目前缺少支撑观点的具体理由或事例，观众很难判断你说的是不是真的。", "quote": quote},
-                "表达": {"text": "表达可以更具体，把“我们”换成“我”，并补一个可核对的数字或结果。", "quote": quote},
+                "切题": {
+                    "kind": "strength",
+                    "text": "你提到了自己负责的具体经历，让回答有了明确的切入点。",
+                    "quote": quote,
+                },
+                "理由": {
+                    "kind": "improvement",
+                    "text": "这段经历还缺少你采取的具体行动，补上做法会更有说服力。",
+                    "quote": quote,
+                },
+                "表达": {
+                    "kind": "improvement",
+                    "text": "目前没有说明结果，可以补充实际影响或参与人数等可核对的信息。",
+                    "quote": quote,
+                },
             },
             "experience": False,
             "suggestion": "先用一句结论回应问题，再讲一件具体的事：我做了什么、结果如何、有没有数字。",
+            **(
+                {
+                    "practice_target_result": {
+                        "status": "无法判断",
+                        "note": "样例模式使用固定反馈，不评估练习目标。",
+                        "quote": "",
+                    }
+                }
+                if "【本次练习目标】" in extra_instruction
+                else {}
+            ),
         }
 
     def generate_next_question(self, scene: str, history: list[dict]) -> dict:

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from core import interview, storage
 from core import scenes
 from core.components import component_summary
-from core.llm import MockInterviewer, extract_json
+from core.llm import MockInterviewer, OpenAICompatInterviewer, extract_json
 from core.verification import detect_vague_feedback, normalize_for_match, verify_quote
 
 
@@ -61,6 +61,27 @@ def test_json_extraction():
         check("无 JSON 抛错", False)
     except ValueError:
         check("无 JSON 抛错", True)
+
+
+def test_feedback_prompt_contract():
+    print("== 定性反馈提示词 ==")
+    captured = {}
+    interviewer = OpenAICompatInterviewer("https://example.invalid", "key", "model")
+    interviewer._chat_json = lambda system, user: captured.update(system=system, user=user) or {}
+    interviewer.generate_feedback(
+        "学生组织面试", "为什么想加入我们？", "我喜欢这个部门。"
+    )
+    prompt = captured["system"]
+    check("提示词要求优点和改进点", "至少各有一条" in prompt)
+    check("提示词禁止分数和排名", "不生成分数、星级、排名" in prompt)
+    interviewer.generate_feedback(
+        "学生组织面试",
+        "为什么想加入我们？",
+        "我先说明结论，再讲了一个具体经历。",
+        extra_instruction="【本次练习目标】先说结论",
+    )
+    check("重答提示词包含目标判断字段", "practice_target_result" in captured["system"])
+    check("重答提示词携带练习目标", "先说结论" in captured["user"])
 
 
 def test_scenes():
@@ -136,6 +157,14 @@ def test_full_mock_loop(tmpdir: Path):
         turn = interview.generate_feedback(interviewer, record, nq["question"], answer)
         check(f"第{i+1}轮反馈引用全部通过", all(turn["checks"].get(f"{k}_quote_ok") for k in ("切题", "理由", "表达")), str(turn["checks"]))
         check(f"第{i+1}轮无空泛", not any(turn["checks"].get(f"{k}_vague") for k in ("切题", "理由", "表达")))
+        check(
+            f"第{i+1}轮同时有优点和改进点",
+            turn["checks"].get("strength_present") and turn["checks"].get("improvement_present"),
+        )
+        check(
+            f"第{i+1}轮不含综合分数字段",
+            "score" not in turn["feedback"] and "rating" not in turn["feedback"],
+        )
         record["rounds"].append(turn)
 
     # 重答对比
@@ -156,9 +185,9 @@ class FlakyInterviewer(MockInterviewer):
         super().__init__()
         self.tried = 0
 
-    def generate_feedback(self, scene, question, answer):
+    def generate_feedback(self, scene, question, answer, extra_instruction=""):
         self.tried += 1
-        fb = super().generate_feedback(scene, question, answer)
+        fb = super().generate_feedback(scene, question, answer, extra_instruction)
         if self.tried == 1:
             fb["comments"]["切题"]["quote"] = "这句我根本没说过"
         return fb
@@ -174,6 +203,30 @@ def test_retry_on_bad_quote():
     check("调用记录如实记下重试", record["call_log"][-1]["input_summary"]["retries"] == 1)
 
 
+class MissingKindInterviewer(MockInterviewer):
+    def __init__(self):
+        super().__init__()
+        self.tried = 0
+
+    def generate_feedback(self, scene, question, answer, extra_instruction=""):
+        self.tried += 1
+        feedback = super().generate_feedback(scene, question, answer, extra_instruction)
+        if self.tried == 1:
+            feedback["comments"]["切题"].pop("kind")
+        return feedback
+
+
+def test_retry_on_missing_feedback_kind():
+    print("== 优点/改进类型核验 ==")
+    interviewer = MissingKindInterviewer()
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""})
+    turn = interview.generate_feedback(
+        interviewer, record, "介绍一下你自己", "我负责组织活动，最终有80人参加。"
+    )
+    check("缺少反馈类型时触发重试", turn["retries"] == 1)
+    check("重试后优点与改进点完整", turn["checks"]["strength_present"] and turn["checks"]["improvement_present"])
+
+
 def test_reanswer_and_summary():
     print("== 重答完整反馈与训练总结 ==")
     iv = MockInterviewer()
@@ -182,9 +235,50 @@ def test_reanswer_and_summary():
         nq = interview.generate_next_question(iv, record)
         turn = interview.generate_feedback(iv, record, nq["question"], "我负责组织活动，最终有80人参加。")
         record["rounds"].append(turn)
-    entry = interview.add_reanswer(record, 0, "我负责组织迎新，统筹10名志愿者，最终到场80多人。", iv)
+    class TargetAwareInterviewer(MockInterviewer):
+        def __init__(self):
+            super().__init__()
+            self.target_attempts = 0
+
+        def generate_feedback(self, scene, question, answer, extra_instruction=""):
+            feedback = super().generate_feedback(scene, question, answer, extra_instruction)
+            if "【本次练习目标】" in extra_instruction:
+                self.target_attempts += 1
+                feedback["practice_target_result"] = {
+                    "status": "已体现",
+                    "note": "开头先给出了明确结论。",
+                    "quote": "不存在的原句" if self.target_attempts == 1 else answer[:16],
+                }
+            return feedback
+
+    target_interviewer = TargetAwareInterviewer()
+    entry = interview.add_reanswer(
+        record,
+        0,
+        "我负责组织迎新，统筹10名志愿者，最终到场80多人。",
+        target_interviewer,
+        practice_target="先说结论",
+    )
     check("重答保存了完整反馈", "feedback" in entry and "切题" in entry["feedback"]["comments"])
     check("重答核验通过", all(entry["checks"].get(f"{k}_quote_ok") for k in ("切题", "理由", "表达")))
+    check("重答反馈包含优点和改进点", entry["checks"]["strength_present"] and entry["checks"]["improvement_present"])
+    check("练习目标保存到重答记录", entry.get("practice_target") == "先说结论")
+    check("练习目标判断引用重答原文", entry["checks"].get("practice_target_quote_ok") is True)
+    check("练习目标判断状态已保存", entry["feedback"]["practice_target_result"]["status"] == "已体现")
+    check("练习目标引用错误时触发重试", entry["retries"] == 1)
+    second_entry = interview.add_reanswer(
+        record, 0, "这次是另一版回答。", target_interviewer
+    )
+    check("多次重答历史均保留", len(record["rounds"][0]["reanswers"]) == 2)
+    check("旧重答字段兼容且指向最新一次", record["rounds"][0]["reanswer"] is second_entry)
+    legacy_turn = {
+        "question": "介绍一下自己",
+        "answer": "我负责过一个项目。",
+        "reanswer": {"question": "介绍一下自己", "reanswer": "旧格式重答"},
+    }
+    legacy_record = {"rounds": [legacy_turn], "scene": "学生组织面试"}
+    interview.add_reanswer(legacy_record, 0, "新格式重答")
+    check("新增重答保留旧格式历史", len(legacy_turn["reanswers"]) == 2)
     s = interview.build_summary(record)
     check("总结有每轮条目", len(s["items"]) == 3, str(len(s["items"])))
     check("总结能统计缺失成分", isinstance(s["top_missing"], list))
@@ -229,12 +323,14 @@ def main():
         test_verification()
         test_vague()
         test_json_extraction()
+        test_feedback_prompt_contract()
         test_scenes()
         test_expression()
         test_components()
         test_storage(tmpdir)
         test_full_mock_loop(tmpdir)
         test_retry_on_bad_quote()
+        test_retry_on_missing_feedback_kind()
         test_reanswer_and_summary()
         test_asr_and_recorded_voice()
         print("\nALL TESTS PASSED")
