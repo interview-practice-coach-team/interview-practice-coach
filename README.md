@@ -33,6 +33,7 @@ tests/
 docs/
   数据契约说明.md        # JSON 契约、字段表、30 分钟学习清单（给组员看）
   云端部署.md            # Streamlit Community Cloud 部署步骤与限制
+  岗位面试设计依据.md    # 公开的结构化面试依据及其适用范围
 .streamlit/secrets.toml.example  # 云端配置示例（真实 secrets.toml 已被 .gitignore）
 config.example.ini      # 配置模板（不含真实值）
 samples/demo_record.json# 一次样例训练的落盘记录
@@ -117,6 +118,8 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 - 研究生复试/项目答辩：严谨，侧重逻辑、依据和诚实说明不确定处。
 
 场景配置决定开场题、追问方式、反馈侧重点和语气，并带一条 few-shot 反馈范例；引用核验、空泛拦截、成分对比这套引擎对所有场景通用。想加新场景，在 `scenes.py` 里加一段配置即可，不改核验代码。
+
+求职者可选填目标岗位、经验阶段和招聘描述（JD）。配置真实 AI 后，问题会优先围绕 JD 中的职责与技能生成；反馈会对照 JD 和回答原文，并由程序核验两边引用。未提供 JD 时只给岗位名称相关的通用练习题，不代表任何公司的内部题库；样例模式使用固定问题，不会按岗位定制。公开设计依据及其适用限制见 **`docs/岗位面试设计依据.md`**。
 
 ## 摄像头仪态参考
 
