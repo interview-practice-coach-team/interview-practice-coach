@@ -315,6 +315,19 @@ def render_feedback(turn: dict):
         st.warning("仍有反馈核验项未通过：" + "；".join(turn["issues"]))
     if turn.get("feedback", {}).get("suggestion"):
         st.markdown("**修改建议**：" + turn["feedback"]["suggestion"])
+    job_alignment = turn.get("feedback", {}).get("job_alignment")
+    if isinstance(job_alignment, dict):
+        st.markdown(f"**岗位要求对照：{job_alignment.get('status', '无法判断')}**")
+        requirement_ok = checks.get("job_requirement_quote_ok")
+        answer_ok = checks.get("job_answer_quote_ok")
+        if requirement_ok:
+            st.markdown(f"> 招聘要求原文：**{job_alignment.get('requirement_quote', '')}**")
+        else:
+            st.caption("招聘要求引用未通过核验，请谨慎参考这条岗位对照。")
+        if job_alignment.get("answer_quote") and answer_ok:
+            st.markdown(f"> 回答中的依据：**{job_alignment['answer_quote']}**")
+        if job_alignment.get("note"):
+            st.write(job_alignment["note"])
     target_result = turn.get("feedback", {}).get("practice_target_result")
     if isinstance(target_result, dict):
         st.markdown(f"**本次练习目标：{target_result.get('status', '无法判断')}**")
@@ -333,6 +346,20 @@ def render_summary(rec: dict):
     st.markdown("### 本次训练总结")
     if summary["top_missing"]:
         st.markdown("**反复缺失的成分**：" + "、".join(f"{n}（{c} 次）" for n, c in summary["top_missing"]))
+    if summary["job_coverage"]:
+        st.markdown("**本次涉及的岗位要求**")
+        for item in summary["job_coverage"]:
+            st.markdown(f"- **{item['status']}**：{item['requirement']}")
+            if item.get("answer_quote"):
+                st.caption(f"第 {item['round']} 轮回答依据：{item['answer_quote']}")
+            if item.get("note"):
+                st.caption(item["note"])
+        next_focus = summary.get("next_focus")
+        if next_focus:
+            st.info(
+                "下一步优先练习：围绕这项要求补充可核对的行动或结果——"
+                f"{next_focus['requirement']}"
+            )
     for it in summary["items"]:
         st.markdown(f"**第 {it['round']} 轮**：{it['question'][:40]}")
         if it["suggestion"]:
@@ -375,14 +402,46 @@ if st.session_state.stage == "setup":
         role = st.text_input("你的角色", value="候选人")
         goal = st.text_input("这次想练什么", value="练习用具体事例回答问题，而不是空泛表态")
         background = st.text_input("必要背景（可选）", value="", placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员")
+        job_title = st.text_input(
+            "目标岗位（可选）",
+            value="",
+            placeholder="例如：Python 后端实习生",
+            max_chars=160,
+        )
+        experience_level = st.selectbox(
+            "目标经验阶段",
+            ["不指定", "应届 / 实习", "初级（1–3 年）", "中高级（3 年以上）"],
+        )
+        job_description = st.text_area(
+            "招聘描述 / JD（可选）",
+            value="",
+            height=120,
+            placeholder="粘贴岗位职责和任职要求；建议删除公司联系人、邮箱等个人信息。",
+            max_chars=8000,
+        )
         input_mode = st.radio("回答方式", ["文字输入", "口头回答"], horizontal=True)
         min_rounds = st.number_input("最少问答轮数", min_value=1, max_value=10, value=cfg["min_rounds"])
+        st.caption(
+            "提供 JD 后，真实 AI 会按岗位要求生成问题，并引用 JD 与回答原文做定性对照。"
+            "真实 AI 模式下，岗位资料和回答会发送给配置的模型服务处理；请勿粘贴简历中的联系方式等敏感信息。"
+            "样例模式使用固定题目，不会按岗位定制；不会声称知道某公司的内部题库。"
+        )
         submitted = st.form_submit_button("开始训练")
     if submitted:
         if not scene.strip():
             st.session_state.error = "场景不能为空"
             st.rerun()
-        st.session_state.record = interview.new_session(scene, role, goal, cfg, int(min_rounds), background)
+        st.session_state.record = interview.new_session(
+            scene,
+            role,
+            goal,
+            cfg,
+            int(min_rounds),
+            background,
+            job_title=job_title,
+            job_description=job_description,
+            experience_level="" if experience_level == "不指定" else experience_level,
+        )
         st.session_state.record["input_mode"] = input_mode
         try:
             with st.spinner("正在生成第一题…"):
@@ -404,6 +463,10 @@ elif st.session_state.stage in ("answering", "feedback"):
     st.caption(f"角色：{rec['role']} · 目标：{rec['goal']} · 已完成 {len([t for t in rec['rounds'] if 'answer' in t])} 轮")
     if rec.get("background"):
         st.caption(f"背景：{rec['background']}")
+    if rec.get("job_title"):
+        st.caption(
+            f"目标岗位：{rec['job_title']} · 经验阶段：{rec.get('experience_level') or '未指定'}"
+        )
     if st.session_state.error:
         st.error(st.session_state.error)
     if st.session_state.success_msg:
@@ -411,6 +474,20 @@ elif st.session_state.stage in ("answering", "feedback"):
 
     st.markdown("### 面试官提问")
     st.markdown(f"**{q['question']}**")
+    if rec.get("job_description"):
+        if q.get("check", {}).get("requirement_quote_ok") is True:
+            st.caption(f"岗位依据（已核验）：{q.get('requirement_quote', '')}")
+        elif interviewer.provider == "mock":
+            st.info("当前为样例模式，题目固定，未根据 JD 定制。")
+        elif q.get("check", {}).get("requirement_quote_ok") is None:
+            st.caption("未找到可核验的 JD 原文依据；这道题按通用岗位问题参考。")
+        else:
+            st.warning("这道问题给出的 JD 原文依据未通过核验，请先按通用练习题参考。")
+    elif rec.get("job_title"):
+        if interviewer.provider == "mock":
+            st.caption("样例模式使用固定问题；没有提供 JD，无法验证岗位针对性。")
+        else:
+            st.caption("按岗位名称生成通用练习问题；没有提供 JD，不代表特定公司的面试题。")
     if q.get("followup_quote"):
         ok = q.get("check", {}).get("followup_quote_ok")
         mark = "已核验" if ok else "待核验"
@@ -503,7 +580,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                     try:
                         with st.spinner("正在生成反馈…"):
                             st.session_state.current_turn = interview.generate_feedback(
-                                interviewer, rec, q["question"], transcript
+                                interviewer, rec, q["question"], transcript, q
                             )
                         st.session_state.current_turn["voice_input"] = {
                             "transcript": transcript,
@@ -529,7 +606,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                 try:
                     with st.spinner("正在生成反馈…"):
                         st.session_state.current_turn = interview.generate_feedback(
-                            interviewer, rec, q["question"], answer
+                            interviewer, rec, q["question"], answer, q
                         )
                     attach_face_stats(st.session_state.current_turn)
                 except LLMError as exc:
