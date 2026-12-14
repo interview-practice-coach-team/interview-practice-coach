@@ -346,6 +346,20 @@ def render_summary(rec: dict):
     st.markdown("### 本次训练总结")
     if summary["top_missing"]:
         st.markdown("**反复缺失的成分**：" + "、".join(f"{n}（{c} 次）" for n, c in summary["top_missing"]))
+    if summary["job_coverage"]:
+        st.markdown("**本次涉及的岗位要求**")
+        for item in summary["job_coverage"]:
+            st.markdown(f"- **{item['status']}**：{item['requirement']}")
+            if item.get("answer_quote"):
+                st.caption(f"第 {item['round']} 轮回答依据：{item['answer_quote']}")
+            if item.get("note"):
+                st.caption(item["note"])
+        next_focus = summary.get("next_focus")
+        if next_focus:
+            st.info(
+                "下一步优先练习：围绕这项要求补充可核对的行动或结果——"
+                f"{next_focus['requirement']}"
+            )
     for it in summary["items"]:
         st.markdown(f"**第 {it['round']} 轮**：{it['question'][:40]}")
         if it["suggestion"]:
@@ -566,7 +580,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                     try:
                         with st.spinner("正在生成反馈…"):
                             st.session_state.current_turn = interview.generate_feedback(
-                                interviewer, rec, q["question"], transcript
+                                interviewer, rec, q["question"], transcript, q
                             )
                         st.session_state.current_turn["voice_input"] = {
                             "transcript": transcript,
@@ -592,7 +606,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                 try:
                     with st.spinner("正在生成反馈…"):
                         st.session_state.current_turn = interview.generate_feedback(
-                            interviewer, rec, q["question"], answer
+                            interviewer, rec, q["question"], answer, q
                         )
                     attach_face_stats(st.session_state.current_turn)
                 except LLMError as exc:

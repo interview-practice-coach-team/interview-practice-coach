@@ -72,6 +72,32 @@ def _job_context(record: dict) -> dict:
     }
 
 
+def _question_history_item(turn: dict) -> dict:
+    feedback = turn.get("feedback", {})
+    if not isinstance(feedback, dict):
+        feedback = {}
+    alignment = feedback.get("job_alignment", {})
+    if not isinstance(alignment, dict):
+        alignment = {}
+    components = turn.get("components", {})
+    if not isinstance(components, dict):
+        components = {}
+    return {
+        "question": turn["question"],
+        "answer": turn["answer"],
+        "question_basis": turn.get("question_basis", ""),
+        "requirement_quote": turn.get("requirement_quote", ""),
+        "job_alignment": {
+            key: alignment.get(key, "") for key in ("status", "note")
+        },
+        "suggestion": feedback.get("suggestion", ""),
+        "missing_components": [
+            name for name, info in components.items()
+            if isinstance(info, dict) and not info.get("present")
+        ],
+    }
+
+
 def _generate_checked_feedback(
     interviewer: BaseInterviewer,
     scene: str,
@@ -81,6 +107,7 @@ def _generate_checked_feedback(
     job_description: str = "",
     job_title: str = "",
     experience_level: str = "",
+    question_requirement_quote: str = "",
 ) -> tuple[dict, dict, list[str], int]:
     instructions = []
     job_context = {
@@ -98,6 +125,13 @@ def _generate_checked_feedback(
             "【招聘描述依据】反馈需提供 job_alignment，引用招聘描述中的要求原文和本次回答原文；"
             "找不到回答证据时明确说明尚未体现，不要推断用户具备未提及的技能。"
         )
+    if question_requirement_quote:
+        instructions.append(
+            "【本题考察的岗位依据】"
+            + question_requirement_quote
+            + "\njob_alignment.requirement_quote 必须与本题考察依据完全一致；"
+            "只判断本次回答对这项要求的体现，不要改成招聘描述中的其他要求。"
+        )
     if practice_target:
         instructions.append(
             f"【本次练习目标】{practice_target}\n"
@@ -108,7 +142,13 @@ def _generate_checked_feedback(
     feedback = interviewer.generate_feedback(
         scene, question, answer, extra_instruction=target_instruction
     )
-    checks, issues = _check_feedback(feedback, answer, practice_target, job_description)
+    checks, issues = _check_feedback(
+        feedback,
+        answer,
+        practice_target,
+        job_description,
+        question_requirement_quote,
+    )
     retries = 0
     if issues:
         retries = 1
@@ -118,16 +158,36 @@ def _generate_checked_feedback(
         feedback = interviewer.generate_feedback(
             scene, question, answer, extra_instruction=instruction
         )
-        checks, issues = _check_feedback(feedback, answer, practice_target, job_description)
+        checks, issues = _check_feedback(
+            feedback,
+            answer,
+            practice_target,
+            job_description,
+            question_requirement_quote,
+        )
     return feedback, checks, issues, retries
 
 
-def generate_feedback(interviewer: BaseInterviewer, record: dict, question: str, answer: str) -> dict:
+def generate_feedback(
+    interviewer: BaseInterviewer,
+    record: dict,
+    question: str,
+    answer: str,
+    question_context: dict | None = None,
+) -> dict:
     """调用 AI 生成反馈，并做引用核验与空泛拦截（含一次重试）。
 
     返回包含 feedback 与 checks 的轮次字典。
     """
     scene = record.get("scene", "")
+    question_context = question_context or {}
+    question_checks = question_context.get("check", {})
+    question_requirement_quote = (
+        question_context.get("requirement_quote", "")
+        if question_context.get("question_basis") == "job_description"
+        and question_checks.get("requirement_quote_ok") is True
+        else ""
+    )
     feedback, checks, issues, retries = _generate_checked_feedback(
         interviewer,
         scene,
@@ -140,6 +200,7 @@ def generate_feedback(interviewer: BaseInterviewer, record: dict, question: str,
         ),
         job_title=record.get("job_title", ""),
         experience_level=record.get("experience_level", ""),
+        question_requirement_quote=question_requirement_quote,
     )
 
     components = component_summary(
@@ -155,7 +216,7 @@ def generate_feedback(interviewer: BaseInterviewer, record: dict, question: str,
         )
     )
 
-    return {
+    turn = {
         "question": question,
         "answer": answer,
         "feedback": {
@@ -173,6 +234,15 @@ def generate_feedback(interviewer: BaseInterviewer, record: dict, question: str,
         "retries": retries,
         "components": components,
     }
+    if question_context:
+        turn.update(
+            {
+                "question_basis": question_context.get("question_basis", "general"),
+                "requirement_quote": question_requirement_quote,
+                "question_checks": question_checks,
+            }
+        )
+    return turn
 
 
 def _check_feedback(
@@ -180,6 +250,7 @@ def _check_feedback(
     answer: str,
     practice_target: str = "",
     job_description: str = "",
+    question_requirement_quote: str = "",
 ) -> tuple[dict, list[str]]:
     comments = feedback.get("comments", {})
     checks: dict[str, bool] = {}
@@ -255,6 +326,14 @@ def _check_feedback(
         )
         if not checks["job_requirement_quote_ok"]:
             issues.append("岗位要求引用未在招聘描述中找到")
+        if question_requirement_quote:
+            checks["job_requirement_matches_question"] = (
+                requirement_quote.strip() == question_requirement_quote.strip()
+                if isinstance(requirement_quote, str)
+                else False
+            )
+            if not checks["job_requirement_matches_question"]:
+                issues.append("岗位反馈依据与本题考察要求不一致")
         if isinstance(status, str) and status in {"有相关证据", "部分体现"}:
             checks["job_answer_quote_ok"] = (
                 isinstance(answer_quote, str)
@@ -276,7 +355,7 @@ def _check_feedback(
 def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
     """生成下一问，并核验追问是否承接上一轮回答。"""
     history = [
-        {"question": t["question"], "answer": t["answer"]}
+        _question_history_item(t)
         for t in record.get("rounds", [])
         if "answer" in t
     ]
@@ -380,6 +459,12 @@ def add_reanswer(
             ),
             record.get("job_title", ""),
             record.get("experience_level", ""),
+            (
+                turn.get("requirement_quote", "")
+                if turn.get("question_basis") == "job_description"
+                and turn.get("question_checks", {}).get("requirement_quote_ok") is True
+                else ""
+            ),
         )
         entry["feedback"] = {
             "comments": fb.get("comments", {}),
@@ -408,10 +493,11 @@ def add_reanswer(
 
 
 def build_summary(record: dict) -> dict:
-    """整理一次训练的总结：每轮建议 + 反复缺失的成分。"""
+    """整理每轮建议、反复缺失的成分和岗位要求证据闭环。"""
     rounds = [t for t in record.get("rounds", []) if "answer" in t]
     items = []
     freq: dict[str, int] = {}
+    job_coverage: dict[str, dict] = {}
     for i, t in enumerate(rounds, 1):
         comps = t.get("components", {})
         missing = [n for n, info in comps.items() if not info.get("present")]
@@ -425,8 +511,41 @@ def build_summary(record: dict) -> dict:
                 "missing": missing,
             }
         )
+        alignment = t.get("feedback", {}).get("job_alignment")
+        checks = t.get("checks", {})
+        requirement = t.get("requirement_quote", "")
+        if (
+            isinstance(alignment, dict)
+            and requirement
+            and checks.get("job_requirement_quote_ok") is True
+            and checks.get("job_answer_quote_ok") is True
+            and checks.get("job_alignment_status_valid") is True
+            and checks.get("job_alignment_note_present") is True
+            and checks.get("job_requirement_matches_question", True) is not False
+            and alignment.get("requirement_quote") == requirement
+        ):
+            job_coverage[requirement] = {
+                "requirement": requirement,
+                "status": alignment.get("status", "无法判断"),
+                "note": alignment.get("note", ""),
+                "answer_quote": alignment.get("answer_quote", ""),
+                "round": i,
+            }
     top = sorted(freq.items(), key=lambda kv: -kv[1])
-    return {"items": items, "top_missing": top}
+    coverage = list(job_coverage.values())
+    priority = {"暂未体现": 0, "部分体现": 1, "无法判断": 2}
+    unresolved = [item for item in coverage if item["status"] in priority]
+    next_focus = min(
+        unresolved,
+        key=lambda item: priority.get(item["status"], 2),
+        default=None,
+    )
+    return {
+        "items": items,
+        "top_missing": top,
+        "job_coverage": coverage,
+        "next_focus": next_focus,
+    }
 
 
 def _as_bool(value: Any) -> bool | None:

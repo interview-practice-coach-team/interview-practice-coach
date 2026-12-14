@@ -172,6 +172,114 @@ def test_job_specific_interview_context():
     check("不在 JD 中的要求引用被拒", not checks["job_requirement_quote_ok"] and bool(issues))
 
 
+def test_job_evidence_chain():
+    print("== 岗位要求到下一轮练习闭环 ==")
+    interviewer = OpenAICompatInterviewer("https://example.invalid", "key", "model")
+    seen = []
+    answer = "我用 Redis 缓存热点数据，降低了数据库读取压力。"
+    quote = "我用 Redis 缓存热点数据"
+    description = "岗位职责：维护服务。任职要求：熟悉 Redis 缓存，并了解 MySQL。"
+    feedback_responses = [
+        {
+            "comments": {
+                "切题": {
+                    "kind": "strength",
+                    "text": "你明确说明了使用缓存的对象和做法。",
+                    "quote": quote,
+                },
+                "理由": {
+                    "kind": "improvement",
+                    "text": "还没有说明缓存失效策略，可以补充具体处理方式。",
+                    "quote": quote,
+                },
+                "表达": {
+                    "kind": "improvement",
+                    "text": "可以补充缓存带来的可核对结果。",
+                    "quote": quote,
+                },
+            },
+            "experience": True,
+            "suggestion": "补充缓存失效策略和实际效果。",
+            "job_alignment": {
+                "status": "部分体现",
+                "requirement_quote": "了解 MySQL",
+                "answer_quote": quote,
+                "note": "没有说明缓存失效策略。",
+            },
+        },
+        {
+            "comments": {
+                "切题": {
+                    "kind": "strength",
+                    "text": "你明确说明了使用缓存的对象和做法。",
+                    "quote": quote,
+                },
+                "理由": {
+                    "kind": "improvement",
+                    "text": "还没有说明缓存失效策略，可以补充具体处理方式。",
+                    "quote": quote,
+                },
+                "表达": {
+                    "kind": "improvement",
+                    "text": "可以补充缓存带来的可核对结果。",
+                    "quote": quote,
+                },
+            },
+            "experience": True,
+            "suggestion": "补充缓存失效策略和实际效果。",
+            "job_alignment": {
+                "status": "部分体现",
+                "requirement_quote": "熟悉 Redis 缓存",
+                "answer_quote": quote,
+                "note": "没有说明缓存失效策略。",
+            },
+        },
+        {
+            "question": "缓存失效时你会如何保证数据一致性？",
+            "followup_quote": quote,
+            "requirement_quote": "熟悉 Redis 缓存",
+        },
+    ]
+
+    def fake_chat(system, user):
+        seen.append((system, user))
+        return feedback_responses.pop(0)
+
+    interviewer._chat_json = fake_chat
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练习岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+        job_title="Python 后端实习生",
+        job_description=description,
+    )
+    question_context = {
+        "question": "你如何使用 Redis 缓存？",
+        "question_basis": "job_description",
+        "requirement_quote": "熟悉 Redis 缓存",
+        "check": {"requirement_quote_ok": True},
+    }
+    turn = interview.generate_feedback(
+        interviewer, record, question_context["question"], answer, question_context
+    )
+    check("岗位反馈必须与本题要求一致并自动重试", turn["retries"] == 1)
+    check("通过重试后岗位依据和本题一致", turn["checks"]["job_requirement_matches_question"])
+    check("本轮记录保留已核验的题目依据", turn["requirement_quote"] == "熟悉 Redis 缓存")
+    record["rounds"].append(turn)
+
+    next_question = interview.generate_next_question(interviewer, record)
+    prompt = seen[-1][1]
+    check("下一题上下文包含上一题考察要求", "熟悉 Redis 缓存" in prompt)
+    check("下一题上下文包含岗位证据缺口", "没有说明缓存失效策略" in prompt)
+    check("下一题上下文包含反馈建议", "补充缓存失效策略和实际效果" in prompt)
+    check("下一题仍通过上一轮回答承接", next_question["check"]["followup_quote_ok"] is True)
+
+    summary = interview.build_summary(record)
+    check("总结汇总本次涉及的岗位要求", len(summary["job_coverage"]) == 1)
+    check("未完全体现的要求成为下一步重点", summary["next_focus"]["requirement"] == "熟悉 Redis 缓存")
+
+
 def test_scenes():
     print("== 场景配置 ==")
     check("至少三个场景", len(scenes.list_scenes()) >= 3, str(scenes.list_scenes()))
@@ -413,6 +521,7 @@ def main():
         test_json_extraction()
         test_feedback_prompt_contract()
         test_job_specific_interview_context()
+        test_job_evidence_chain()
         test_scenes()
         test_expression()
         test_components()
