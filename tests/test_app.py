@@ -42,19 +42,20 @@ def main():
     at.selectbox[0].set_value("学生组织面试")
     at.text_input[0].set_value("候选人")
     at.text_input[1].set_value("练习结构化表达")
-    at.number_input[0].set_value(3)
+    assert at.number_input[0].proto.min == 4, "界面必须至少完成四轮"
+    at.number_input[0].set_value(4)
     assert any(field.label == "招聘描述 / JD（可选）" for field in at.text_area)
     click(at, "开始训练")
     assert not at.exception, f"设置提交异常: {at.exception}"
     print("OK 设置完成，生成首题")
 
-    for i in range(3):
+    for i in range(4):
         at.text_area[0].set_value("我负责组织了上学期的迎新活动，最终有80多人参加，效果不错。")
         click(at, "提交回答")
         assert not at.exception, f"第{i+1}轮提交异常: {at.exception}"
         joined = " ".join(m.value for m in at.markdown)
         assert "切题" in joined and "理由" in joined and "表达" in joined
-        if i < 2:
+        if i < 3:
             click(at, "下一题")
         print(f"OK 第{i+1}轮问答完成")
 

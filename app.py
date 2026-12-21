@@ -512,7 +512,14 @@ if st.session_state.stage == "setup":
             max_chars=8000,
         )
         input_mode = st.radio("回答方式", ["文字输入", "口头回答"], horizontal=True)
-        min_rounds = st.number_input("最少问答轮数", min_value=1, max_value=10, value=cfg["min_rounds"])
+        default_rounds = min(10, max(4, int(cfg["min_rounds"])))
+        min_rounds = st.number_input(
+            "最少问答轮数",
+            min_value=4,
+            max_value=10,
+            value=default_rounds,
+            help="至少完成 4 轮，确保追问、反馈和对比都有足够上下文。",
+        )
         st.caption(
             "提供 JD 后，真实 AI 会按岗位要求生成问题，并引用 JD 与回答原文做定性对照。"
             "真实 AI 模式下，岗位资料和回答会发送给配置的模型服务处理；请勿粘贴简历中的联系方式等敏感信息。"
@@ -566,6 +573,8 @@ elif st.session_state.stage in ("answering", "feedback"):
 
     st.markdown("### 面试官提问")
     st.markdown(f"**{q['question']}**")
+    if q.get("fallback_used"):
+        st.info("模型给出的追问引用未通过核验，本题已由程序使用上一轮已核验原话生成安全追问。")
     if rec.get("job_description"):
         if q.get("check", {}).get("requirement_quote_ok") is True:
             st.caption(f"岗位依据（已核验）：{q.get('requirement_quote', '')}")
@@ -807,10 +816,17 @@ elif st.session_state.stage in ("answering", "feedback"):
         with c2:
             if st.button("结束并保存", disabled=done_rounds < int(rec.get("min_rounds", cfg["min_rounds"]))):
                 ok, msg = record_store.save_record(rec)
-                st.session_state.error = None if ok else msg
-                st.session_state.stage = "done"
-                st.session_state.success_msg = None
-                st.session_state.save_status = msg
+                if ok:
+                    st.session_state.error = None
+                    st.session_state.stage = "done"
+                    st.session_state.success_msg = None
+                    st.session_state.save_status = msg
+                else:
+                    # 保存失败必须留在当前反馈页：回答、反馈和重答都还在内存中，
+                    # 用户可检查网络或登录状态后直接再次点击保存。
+                    st.session_state.error = msg
+                    st.session_state.success_msg = None
+                    st.session_state.save_status = None
                 st.rerun()
 
 

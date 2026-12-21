@@ -423,6 +423,43 @@ def test_retry_on_missing_feedback_kind():
     check("重试后优点与改进点完整", turn["checks"]["strength_present"] and turn["checks"]["improvement_present"])
 
 
+class BadFollowupInterviewer(MockInterviewer):
+    def __init__(self, recover: bool):
+        super().__init__()
+        self.recover = recover
+        self.question_calls = 0
+
+    def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+        self.question_calls += 1
+        answer = history[-1]["answer"]
+        quote = answer[:12] if (self.recover and self.question_calls == 2) else "这句话不在上一轮回答里"
+        return {
+            "question": f"围绕“{quote}”，请继续说明你的具体行动。",
+            "followup_quote": quote,
+            "requirement_quote": "",
+        }
+
+
+def test_followup_quote_is_enforced_with_retry_and_safe_fallback():
+    print("== 追问引用强制核验 ==")
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""})
+    record["rounds"] = [{
+        "question": "请介绍一次经历",
+        "answer": "我负责组织迎新活动，最终有80人参加。",
+        "feedback": {},
+    }]
+    recovering = BadFollowupInterviewer(recover=True)
+    q = interview.generate_next_question(recovering, record)
+    check("坏追问触发一次重试", recovering.question_calls == 2, str(recovering.question_calls))
+    check("重试后的追问引用通过核验", q["check"].get("followup_quote_ok") is True, str(q))
+
+    broken = BadFollowupInterviewer(recover=False)
+    safe = interview.generate_next_question(broken, record)
+    check("连续失败时使用程序安全追问", safe.get("fallback_used") is True, str(safe))
+    check("安全追问仍包含已核验的上一轮原话", safe["check"].get("followup_quote_ok") is True, str(safe["check"]))
+    check("安全追问引用确实来自上一轮", safe["followup_quote"] in record["rounds"][0]["answer"], safe["followup_quote"])
+
+
 def test_reanswer_and_summary():
     print("== 重答完整反馈与训练总结 ==")
     iv = MockInterviewer()
@@ -528,6 +565,7 @@ def main():
         test_storage(tmpdir)
         test_full_mock_loop(tmpdir)
         test_retry_on_bad_quote()
+        test_followup_quote_is_enforced_with_retry_and_safe_fallback()
         test_retry_on_missing_feedback_kind()
         test_reanswer_and_summary()
         test_asr_and_recorded_voice()

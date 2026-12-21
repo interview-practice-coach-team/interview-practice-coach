@@ -95,12 +95,39 @@ def test_trend_page_reads_saved_records_and_shows_rates():
         print("OK 趋势页展示两次训练及成分出现率")
 
 
+def test_save_failure_keeps_feedback_and_never_claims_saved():
+    with tempfile.TemporaryDirectory() as tmp:
+        blocked_path = Path(tmp) / "not-a-directory"
+        blocked_path.write_text("blocks directory creation", encoding="utf-8")
+        at = run_with_config(
+            f"[llm]\nprovider=mock\n[app]\ndata_dir={blocked_path.as_posix()}\n"
+        )
+        at.selectbox[0].set_value("学生组织面试")
+        click(at, "开始训练")
+        answer = "我负责组织迎新活动，最终有80人参加，效果不错。"
+        for i in range(4):
+            at.text_area[0].set_value(answer)
+            click(at, "提交回答")
+            if i < 3:
+                click(at, "下一题")
+        click(at, "结束并保存")
+        assert not at.exception, at.exception
+        errors = " ".join(x.value for x in at.error)
+        titles = " ".join(x.value for x in at.title)
+        assert "保存失败" in errors, errors
+        assert "本次训练已保存" not in titles, titles
+        assert not any("记录已落盘" in x.value for x in at.success)
+        assert any(b.label == "结束并保存" and not b.disabled for b in at.button)
+        print("OK 保存失败时保留进度且不显示假成功")
+
+
 def main():
     old = os.environ.get("INTERVIEW_COACH_CONFIG")
     try:
         test_cloud_configuration_shows_account_gate_before_training()
         test_local_configuration_remains_offline_compatible()
         test_trend_page_reads_saved_records_and_shows_rates()
+        test_save_failure_keeps_feedback_and_never_claims_saved()
     finally:
         if old is None:
             os.environ.pop("INTERVIEW_COACH_CONFIG", None)
