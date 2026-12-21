@@ -362,7 +362,7 @@ def render_feedback(turn: dict):
     answer = turn.get("answer", "")
     quotes = [c.get("quote", "") for c in comments.values() if isinstance(c, dict)]
     if answer and any(q for q in quotes if q):
-        st.markdown("**你的回答**（高亮为程序核验到的原文引用）")
+        st.markdown("**回答原文（可核验证据）** · 高亮部分是程序确认存在过的原句")
         st.markdown(highlight_answer(answer, quotes), unsafe_allow_html=True)
     qcomment = comments.get("切题") if isinstance(comments.get("切题"), dict) else {}
     qtext = qcomment.get("text", "") if qcomment else ""
@@ -390,7 +390,7 @@ def render_feedback(turn: dict):
                 selected.append((key, comment))
         if not selected:
             continue
-        st.markdown(f"**{title}**")
+        st.markdown(f"**AI 判断 · {title}**")
         for key, c in selected:
             qok = checks.get(f"{key}_quote_ok")
             vague = checks.get(f"{key}_vague")
@@ -505,23 +505,28 @@ if st.session_state.stage == "setup":
         role = st.text_input("你的角色", value="候选人")
         goal = st.text_input("这次想练什么", value="练习用具体事例回答问题，而不是空泛表态")
         background = st.text_input("必要背景（可选）", value="", placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员")
-        job_title = st.text_input(
-            "目标岗位（可选）",
-            value="",
-            placeholder="例如：Python 后端实习生",
-            max_chars=160,
-        )
-        experience_level = st.selectbox(
-            "目标经验阶段",
-            ["不指定", "应届 / 实习", "初级（1–3 年）", "中高级（3 年以上）"],
-        )
-        job_description = st.text_area(
-            "招聘描述 / JD（可选）",
-            value="",
-            height=120,
-            placeholder="粘贴岗位职责和任职要求；建议删除公司联系人、邮箱等个人信息。",
-            max_chars=8000,
-        )
+        with st.expander("岗位 / JD 增强（可选）", expanded=False):
+            job_title = st.text_input(
+                "目标岗位（可选）",
+                value="",
+                placeholder="例如：Python 后端实习生",
+                max_chars=160,
+            )
+            experience_level = st.selectbox(
+                "目标经验阶段",
+                ["不指定", "应届 / 实习", "初级（1–3 年）", "中高级（3 年以上）"],
+            )
+            job_description = st.text_area(
+                "招聘描述 / JD（可选）",
+                value="",
+                height=120,
+                placeholder="粘贴岗位职责和任职要求；建议删除公司联系人、邮箱等个人信息。",
+                max_chars=8000,
+            )
+            st.caption(
+                "提供 JD 后，真实 AI 会先提炼岗位能力地图，每道题对应一项已核验的 JD 要求，"
+                "并根据回答证据更新覆盖情况。岗位资料会发送给模型服务，请勿粘贴联系方式等敏感信息。"
+            )
         input_mode = st.radio("回答方式", ["文字输入", "口头回答"], horizontal=True)
         default_rounds = min(10, max(4, int(cfg["min_rounds"])))
         min_rounds = st.number_input(
@@ -530,12 +535,6 @@ if st.session_state.stage == "setup":
             max_value=10,
             value=default_rounds,
             help="至少完成 4 轮，确保追问、反馈和对比都有足够上下文。",
-        )
-        st.caption(
-            "提供 JD 后，真实 AI 会先提炼岗位能力地图，每道题对应一项已核验的 JD 要求，"
-            "并根据回答证据更新覆盖情况。"
-            "真实 AI 模式下，岗位资料和回答会发送给配置的模型服务处理；请勿粘贴简历中的联系方式等敏感信息。"
-            "样例模式使用固定题目，不会按岗位定制；不会声称知道某公司的内部题库。"
         )
         submitted = st.form_submit_button("开始训练")
     if submitted:
@@ -574,7 +573,13 @@ elif st.session_state.stage in ("answering", "feedback"):
     rec = st.session_state.record
     q = st.session_state.current_question
     st.title(rec["scene"])
-    st.caption(f"角色：{rec['role']} · 目标：{rec['goal']} · 已完成 {len([t for t in rec['rounds'] if 'answer' in t])} 轮")
+    done_rounds = len([t for t in rec["rounds"] if "answer" in t])
+    required_rounds = max(4, int(rec.get("min_rounds", cfg["min_rounds"])))
+    st.caption(f"角色：{rec['role']} · 目标：{rec['goal']}")
+    st.progress(
+        min(1.0, done_rounds / required_rounds),
+        text=f"训练进度：已完成 {done_rounds}/{required_rounds} 轮",
+    )
     if rec.get("background"):
         st.caption(f"背景：{rec['background']}")
     if rec.get("job_title"):

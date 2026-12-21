@@ -55,6 +55,9 @@ def main():
         assert not at.exception, f"第{i+1}轮提交异常: {at.exception}"
         joined = " ".join(m.value for m in at.markdown)
         assert "切题" in joined and "理由" in joined and "表达" in joined
+        if i == 0:
+            assert "回答原文（可核验证据）" in joined, "反馈应先区分可核验的用户原文"
+            assert "AI 判断" in joined, "反馈应标明哪些内容是模型判断"
         if i < 3:
             click(at, "下一题")
         print(f"OK 第{i+1}轮问答完成")
