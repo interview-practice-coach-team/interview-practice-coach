@@ -58,6 +58,20 @@ def test_cloud_configuration_shows_account_gate_before_training():
     print("OK 云端配置先进入账号入口")
 
 
+def test_cloud_with_shared_access_code_requires_code_before_account():
+    at = run_with_config(
+        "[llm]\nprovider=mock\n[app]\naccess_code=classroom-code\n"
+        "[supabase]\nurl=https://example.supabase.co\nanon_key=public-key\n"
+    )
+    assert not at.exception, at.exception
+    assert any("请输入访问码" in x.value for x in at.caption), "启用共享访问码时应先阻止公开注册"
+    assert not any(x.label == "用户名" for x in at.text_input)
+    at.text_input[0].set_value("classroom-code")
+    click(at, "进入")
+    assert any("登录面试陪练官" in x.value for x in at.title)
+    print("OK 云端模式先通过共享访问码再到个人账号")
+
+
 def test_local_configuration_remains_offline_compatible():
     at = run_with_config("[llm]\nprovider=mock\n[app]\ndata_dir=data\n")
     assert not at.exception, at.exception
@@ -129,6 +143,7 @@ def main():
     old = os.environ.get("INTERVIEW_COACH_CONFIG")
     try:
         test_cloud_configuration_shows_account_gate_before_training()
+        test_cloud_with_shared_access_code_requires_code_before_account()
         test_local_configuration_remains_offline_compatible()
         test_trend_page_reads_saved_records_and_shows_rates()
         test_save_failure_keeps_feedback_and_never_claims_saved()

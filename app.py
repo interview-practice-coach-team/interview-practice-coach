@@ -121,6 +121,9 @@ def account_gate() -> None:
 
 
 if CLOUD_ENABLED:
+    # 个人账号负责记录隔离，共享访问码继续控制入口，避免公开搜索链接被
+    # 陌生人用来批量注册并消耗模型额度。访问码为空时只启用个人账号。
+    access_gate()
     account_gate()
 else:
     access_gate()
