@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.accounts import AuthError, SupabaseAuth
+from core.accounts import AuthError, SupabaseAuth, safe_account_label
 from core.cloud_store import CloudTrainingStore
 
 
@@ -140,6 +140,10 @@ def test_cloud_list_and_load():
     check("加载请求同时限定用户", "user_id=eq.user-a" in http.calls[1][1], http.calls[1][1])
 
 
+def test_account_label_keeps_email_readable():
+    check("界面账号标签保持邮箱可读", safe_account_label("a@example.com") == "a@example.com", safe_account_label("a@example.com"))
+
+
 def main():
     test_password_sign_in()
     test_sign_up_with_confirmation()
@@ -147,6 +151,7 @@ def main():
     test_cloud_upsert_and_read_back()
     test_cloud_read_back_mismatch()
     test_cloud_list_and_load()
+    test_account_label_keeps_email_readable()
     print("\nACCOUNT/CLOUD TESTS PASSED")
 
 
