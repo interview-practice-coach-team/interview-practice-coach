@@ -46,6 +46,13 @@ def test_unconfigured_uses_local_store_and_round_trip():
         check("本地仓库可以读回记录", loaded == record and status == "ok")
 
 
+def test_relative_local_data_dir_is_anchored_to_application_root():
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = {"data_dir": "data", "supabase_url": "", "supabase_anon_key": ""}
+        store = build_record_store(cfg, base_dir=tmp)
+        check("相对数据目录锚定到应用根目录", Path(store.data_dir) == (Path(tmp) / "data").resolve(), store.data_dir)
+
+
 def test_cloud_config_requires_login_and_never_falls_back_to_shared_local_data():
     cfg = {
         "data_dir": "data",
@@ -88,6 +95,7 @@ def test_supabase_ini_configuration_is_loaded_as_strings():
 
 def main():
     test_unconfigured_uses_local_store_and_round_trip()
+    test_relative_local_data_dir_is_anchored_to_application_root()
     test_cloud_config_requires_login_and_never_falls_back_to_shared_local_data()
     test_authenticated_cloud_store_uses_current_user()
     test_supabase_ini_configuration_is_loaded_as_strings()

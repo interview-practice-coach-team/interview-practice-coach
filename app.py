@@ -135,7 +135,11 @@ else:
     access_gate()
 
 try:
-    record_store = repository.build_record_store(cfg, session=st.session_state.get("account_session"))
+    record_store = repository.build_record_store(
+        cfg,
+        session=st.session_state.get("account_session"),
+        base_dir=ROOT,
+    )
 except repository.AccountRequiredError as exc:
     st.error(str(exc))
     st.stop()

@@ -14,8 +14,11 @@ class AccountRequiredError(RuntimeError):
 
 
 class LocalRecordStore:
-    def __init__(self, data_dir: str):
-        self.data_dir = str(Path(data_dir).resolve())
+    def __init__(self, data_dir: str, base_dir: str | Path | None = None):
+        path = Path(data_dir)
+        if not path.is_absolute() and base_dir is not None:
+            path = Path(base_dir) / path
+        self.data_dir = str(path.resolve())
         self.user_id = ""
 
     def save_record(self, record: dict) -> tuple[bool, str]:
@@ -52,14 +55,19 @@ def cloud_configured(cfg: dict) -> bool:
     return bool(str(cfg.get("supabase_url") or "").strip() and str(cfg.get("supabase_anon_key") or "").strip())
 
 
-def build_record_store(cfg: dict, session: AuthSession | None = None, http=None):
+def build_record_store(
+    cfg: dict,
+    session: AuthSession | None = None,
+    http=None,
+    base_dir: str | Path | None = None,
+):
     """构建当前运行模式对应的仓库。
 
     一旦启用 Supabase，就绝不能在未登录时退回本地目录，否则会把服务器上的
     共享历史错误展示给匿名访问者。
     """
     if not cloud_configured(cfg):
-        return LocalRecordStore(cfg.get("data_dir") or "data")
+        return LocalRecordStore(cfg.get("data_dir") or "data", base_dir=base_dir)
     if session is None or not session.user_id or not session.access_token:
         raise AccountRequiredError("请先登录账号，再访问训练记录")
     inner = CloudTrainingStore(
