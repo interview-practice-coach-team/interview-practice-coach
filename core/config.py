@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 # Secrets 里允许出现的配置段，与 config.ini 的段落一一对应
-_SECTIONS = ("llm", "app", "asr")
+_SECTIONS = ("llm", "app", "asr", "supabase")
 
 
 def _as_int(value, default: int) -> int:
@@ -77,6 +77,13 @@ def _apply(cfg: dict, sections: Mapping) -> None:
     asr_sec = sections.get("asr") or {}
     if asr_sec:
         cfg["asr_model"] = _text(asr_sec, "model", cfg["asr_model"])
+    supabase = sections.get("supabase") or {}
+    if supabase:
+        cfg["supabase_url"] = _text(supabase, "url", cfg["supabase_url"])
+        cfg["supabase_anon_key"] = _text(supabase, "anon_key", cfg["supabase_anon_key"])
+        cfg["supabase_records_table"] = _text(
+            supabase, "records_table", cfg["supabase_records_table"]
+        )
 
 
 def load_config(path: str | Path = "config.ini") -> dict:
@@ -91,6 +98,9 @@ def load_config(path: str | Path = "config.ini") -> dict:
         "min_rounds": 4,
         "asr_model": "base",
         "access_code": "",
+        "supabase_url": "",
+        "supabase_anon_key": "",
+        "supabase_records_table": "training_records",
         "config_error": "",
     }
     # 先合并云端 Secrets（本地没有 secrets 时为空），再让本地 config.ini 覆盖
