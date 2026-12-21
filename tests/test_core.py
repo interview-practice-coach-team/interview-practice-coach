@@ -172,6 +172,95 @@ def test_job_specific_interview_context():
     check("不在 JD 中的要求引用被拒", not checks["job_requirement_quote_ok"] and bool(issues))
 
 
+def test_job_competency_map():
+    print("== 岗位能力地图与覆盖 ==")
+    interviewer = OpenAICompatInterviewer("https://example.invalid", "key", "model")
+    seen = []
+    responses = [
+        {
+            "competencies": [
+                {"name": "缓存设计", "requirement_quote": "精通 Kubernetes"}
+            ]
+        },
+        {
+            "competencies": [
+                {"name": "缓存设计与一致性", "requirement_quote": "熟悉 Redis 缓存"},
+                {"name": "关系型数据库", "requirement_quote": "了解 MySQL"},
+            ]
+        },
+        {
+            "question": "你如何使用 Redis 缓存？",
+            "followup_quote": "",
+            "requirement_quote": "熟悉 Redis 缓存",
+        },
+    ]
+
+    def fake_chat(system, user):
+        seen.append((system, user))
+        return responses.pop(0)
+
+    interviewer._chat_json = fake_chat
+    description = "岗位职责：维护服务。任职要求：熟悉 Redis 缓存，并了解 MySQL。"
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练习岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+        job_title="Python 后端实习生",
+        job_description=description,
+    )
+    competencies = interview.extract_job_competencies(interviewer, record)
+    check("不实能力引用触发一次重试", len(seen) == 2)
+    check("只保存引用可核验的能力点", [item["requirement_quote"] for item in competencies] == ["熟悉 Redis 缓存", "了解 MySQL"])
+    check("能力点有稳定会话内标识", competencies[1]["id"] == "job-competency-2")
+    check("能力地图生成过程写入调用记录", record["call_log"][-1]["kind"] == "job_competencies")
+
+    question = interview.generate_next_question(interviewer, record)
+    check("题目只能绑定地图内的能力", question["competency_name"] == "缓存设计与一致性")
+    check("题目依据通过能力地图核验", question["check"]["requirement_quote_ok"] is True)
+    check("提问上下文包含能力地图", "缓存设计与一致性" in seen[-1][1] and "了解 MySQL" in seen[-1][1])
+
+    answer = "我用 Redis 缓存热点数据，降低了数据库读取压力。"
+    record["rounds"].append(
+        {
+            "question": question["question"],
+            "answer": answer,
+            "competency_id": question["competency_id"],
+            "competency_name": question["competency_name"],
+            "question_basis": question["question_basis"],
+            "requirement_quote": question["requirement_quote"],
+            "checks": {
+                "job_requirement_quote_ok": True,
+                "job_answer_quote_ok": True,
+                "job_alignment_status_valid": True,
+                "job_alignment_note_present": True,
+                "job_requirement_matches_question": True,
+            },
+            "feedback": {
+                "suggestion": "补充缓存失效策略。",
+                "job_alignment": {
+                    "status": "部分体现",
+                    "requirement_quote": question["requirement_quote"],
+                    "answer_quote": "我用 Redis 缓存热点数据",
+                    "note": "还没有说明缓存失效策略。",
+                },
+            },
+            "components": {},
+        }
+    )
+    summary = interview.build_summary(record)
+    check("总结展示整张能力地图", len(summary["job_coverage"]) == 2)
+    check("已提问能力显示回答状态", summary["job_coverage"][0]["status"] == "部分体现")
+    check("未提问能力明确显示未覆盖", summary["job_coverage"][1]["status"] == "未覆盖")
+    check("下一步优先关注未覆盖能力", summary["next_focus"]["name"] == "关系型数据库")
+    unverified_record = {
+        **record,
+        "rounds": [{**record["rounds"][0], "checks": {}}],
+    }
+    unverified = interview.build_summary(unverified_record)
+    check("问过但反馈未通过核验时标记无法判断", unverified["job_coverage"][0]["status"] == "无法判断")
+
+
 def test_job_evidence_chain():
     print("== 岗位要求到下一轮练习闭环 ==")
     interviewer = OpenAICompatInterviewer("https://example.invalid", "key", "model")
@@ -558,6 +647,7 @@ def main():
         test_json_extraction()
         test_feedback_prompt_contract()
         test_job_specific_interview_context()
+        test_job_competency_map()
         test_job_evidence_chain()
         test_scenes()
         test_expression()

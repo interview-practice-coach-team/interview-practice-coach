@@ -322,6 +322,12 @@ with st.sidebar.expander("历史记录"):
                 st.session_state.record = loaded
                 try:
                     with st.spinner("正在准备下一题…"):
+                        if (
+                            loaded.get("job_description")
+                            and not loaded.get("job_competencies")
+                            and interviewer.provider != "mock"
+                        ):
+                            interview.extract_job_competencies(interviewer, loaded)
                         st.session_state.current_question = interview.generate_next_question(interviewer, loaded)
                     st.session_state.stage = "answering"
                     st.session_state.success_msg = "已从历史记录继续，下一题已准备好"
@@ -428,24 +434,34 @@ def render_feedback(turn: dict):
         st.caption(f"本次反馈经历了 {turn['retries']} 次重试")
 
 
+def render_job_competency_map(items: list[dict]):
+    for item in items:
+        label = item.get("name") or item["requirement"]
+        st.markdown(f"- **{item['status']} · {label}**：{item['requirement']}")
+        if item.get("answer_quote"):
+            st.caption(f"第 {item['round']} 轮回答依据：{item['answer_quote']}")
+        if item.get("note"):
+            st.caption(item["note"])
+
+
 def render_summary(rec: dict):
     summary = interview.build_summary(rec)
     st.markdown("### 本次训练总结")
     if summary["top_missing"]:
         st.markdown("**反复缺失的成分**：" + "、".join(f"{n}（{c} 次）" for n, c in summary["top_missing"]))
     if summary["job_coverage"]:
-        st.markdown("**本次涉及的岗位要求**")
-        for item in summary["job_coverage"]:
-            st.markdown(f"- **{item['status']}**：{item['requirement']}")
-            if item.get("answer_quote"):
-                st.caption(f"第 {item['round']} 轮回答依据：{item['answer_quote']}")
-            if item.get("note"):
-                st.caption(item["note"])
+        st.markdown("**岗位能力地图**")
+        render_job_competency_map(summary["job_coverage"])
         next_focus = summary.get("next_focus")
         if next_focus:
             st.info(
-                "下一步优先练习：围绕这项要求补充可核对的行动或结果——"
-                f"{next_focus['requirement']}"
+                "下一步优先练习："
+                + (
+                    "为这项尚未覆盖的能力补充一段具体经历——"
+                    if next_focus["status"] == "未覆盖"
+                    else "围绕这项要求补充可核对的行动或结果——"
+                )
+                + (next_focus.get("name") or next_focus["requirement"])
             )
     for it in summary["items"]:
         st.markdown(f"**第 {it['round']} 轮**：{it['question'][:40]}")
@@ -516,7 +532,8 @@ if st.session_state.stage == "setup":
             help="至少完成 4 轮，确保追问、反馈和对比都有足够上下文。",
         )
         st.caption(
-            "提供 JD 后，真实 AI 会按岗位要求生成问题，并引用 JD 与回答原文做定性对照。"
+            "提供 JD 后，真实 AI 会先提炼岗位能力地图，每道题对应一项已核验的 JD 要求，"
+            "并根据回答证据更新覆盖情况。"
             "真实 AI 模式下，岗位资料和回答会发送给配置的模型服务处理；请勿粘贴简历中的联系方式等敏感信息。"
             "样例模式使用固定题目，不会按岗位定制；不会声称知道某公司的内部题库。"
         )
@@ -538,10 +555,13 @@ if st.session_state.stage == "setup":
         )
         st.session_state.record["input_mode"] = input_mode
         try:
-            with st.spinner("正在生成第一题…"):
+            with st.spinner("正在分析岗位要求并生成第一题…"):
+                interview.extract_job_competencies(
+                    interviewer, st.session_state.record
+                )
                 st.session_state.current_question = interview.generate_next_question(interviewer, st.session_state.record)
         except LLMError as exc:
-            st.session_state.error = f"生成首题失败：{exc}"
+            st.session_state.error = f"准备训练失败：{exc}"
             st.session_state.stage = "setup"
             st.rerun()
         st.session_state.stage = "answering"
@@ -561,6 +581,9 @@ elif st.session_state.stage in ("answering", "feedback"):
         st.caption(
             f"目标岗位：{rec['job_title']} · 经验阶段：{rec.get('experience_level') or '未指定'}"
         )
+    if rec.get("job_competencies"):
+        with st.expander("岗位能力地图（练习进度）"):
+            render_job_competency_map(interview.build_summary(rec)["job_coverage"])
     if st.session_state.error:
         st.error(st.session_state.error)
     if st.session_state.success_msg:
@@ -570,6 +593,9 @@ elif st.session_state.stage in ("answering", "feedback"):
     st.markdown(f"**{q['question']}**")
     if q.get("fallback_used"):
         st.info("模型给出的追问引用未通过核验，本题已由程序使用上一轮已核验原话生成安全追问。")
+    if q.get("competency_name"):
+        st.markdown(f"**本题考察能力：{q['competency_name']}**")
+        st.caption(f"对应招聘要求：{q.get('requirement_quote', '')}")
     if rec.get("job_description"):
         if q.get("check", {}).get("requirement_quote_ok") is True:
             st.caption(f"岗位依据（已核验）：{q.get('requirement_quote', '')}")
