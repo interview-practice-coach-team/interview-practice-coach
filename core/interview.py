@@ -501,7 +501,11 @@ def _check_feedback(
 
 
 def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
-    """生成下一问，并核验追问是否承接上一轮回答。"""
+    """生成下一问，并强制核验追问是否引用上一轮原话。
+
+    模型输出无效时先针对核验原因重试一次；连续失败后，由程序把上一轮原话
+    放进安全追问模板，避免未核验的问题继续进入训练。
+    """
     history = [
         _question_history_item(t)
         for t in record.get("rounds", [])
@@ -564,17 +568,74 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
                 and requirement_quote.strip() in context["job_description"]
             ) if requirement_quote else None
             issues = [] if requirement_quote_ok is not False else issues
+    q = str(result.get("question", "") or "")
+    follow = str(result.get("followup_quote", "") or "")
+    followup_retries = 0
+    fallback_used = False
+
+    if history:
+        last_answer = str(history[-1]["answer"])
+        initial_ok, _ = verify_quote(follow, last_answer)
+        if not initial_ok:
+            followup_retries = 1
+            correction = (
+                "上次追问的 followup_quote 未通过程序核验：必须完整出现在上一轮"
+                "用户回答中，且是足以承接上文的连续原话。请重新生成问题并修正引用。"
+            )
+            retried = interviewer.generate_next_question(
+                record.get("scene", ""), history, context, correction
+            )
+            q2 = str(retried.get("question", "") or "")
+            follow2 = str(retried.get("followup_quote", "") or "")
+            retry_ok, _ = verify_quote(follow2, last_answer)
+            if retry_ok:
+                q, follow = q2, follow2
+                if has_job_description and competencies:
+                    req2 = str(retried.get("requirement_quote", "") or "").strip()
+                    req2_ok = req2 in competency_quotes
+                    requirement_quote = req2 if req2_ok else ""
+                    requirement_quote_ok = True if req2_ok else None
+                elif has_job_description:
+                    req2 = retried.get("requirement_quote", "")
+                    req2 = req2 if isinstance(req2, str) else ""
+                    req2_ok = bool(
+                        req2
+                        and len(req2.strip()) >= 4
+                        and req2.strip() in context["job_description"]
+                    )
+                    requirement_quote = req2 if req2_ok else ""
+                    requirement_quote_ok = True if req2_ok else None
+                else:
+                    requirement_quote = ""
+            else:
+                # 不把未核验的模型原话硬塞回问题；程序从上一轮回答中选取原句。
+                safe_quote = last_answer.strip()[:80].strip()
+                safe_ok, _ = verify_quote(safe_quote, last_answer, min_len=1)
+                if safe_ok:
+                    q = (
+                        f"你刚才提到“{safe_quote}”。请围绕这句话继续具体说明："
+                        "你当时做了什么、为什么这样做，以及最后的结果是什么？"
+                    )
+                    follow = safe_quote
+                    fallback_used = True
+                    requirement_quote = ""
+                    requirement_quote_ok = None
+                else:
+                    q = "请先补充上一题的具体经历，再继续回答：你当时做了什么，最后结果是什么？"
+                    follow = ""
+
     competency = competency_quotes.get(requirement_quote.strip())
-    q = result.get("question", "")
-    follow = result.get("followup_quote", "") or ""
 
     check: dict[str, Any] = {
         "followup_quote": follow,
         "requirement_quote_ok": requirement_quote_ok if has_job_description else None,
     }
     if history:
-        last_answer = history[-1]["answer"]
-        ok, reason = verify_quote(follow, last_answer)
+        ok, reason = verify_quote(
+            follow,
+            last_answer,
+            min_len=1 if fallback_used else 4,
+        )
         check["followup_quote_ok"] = ok
         check["followup_quote_reason"] = reason
     else:
@@ -583,8 +644,12 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
     record["call_log"].append(
         _call_log_entry(
             "question",
-            {"round": len(history) + 1, "job_title": context["job_title"]},
-            {**check, "issues": issues},
+            {
+                "round": len(history) + 1,
+                "job_title": context["job_title"],
+                "retries": followup_retries,
+            },
+            {**check, "fallback_used": fallback_used, "issues": issues},
         )
     )
     return {
@@ -600,6 +665,7 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         ),
         "check": check,
         "issues": issues,
+        "fallback_used": fallback_used,
     }
 
 

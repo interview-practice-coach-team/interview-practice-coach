@@ -54,3 +54,15 @@ jobs:
 
       - name: Run Streamlit app-flow tests
         run: python tests/test_app.py
+
+      - name: Run account and cloud boundary tests
+        run: python tests/test_accounts_cloud.py
+
+      - name: Run record repository tests
+        run: python tests/test_repository.py
+
+      - name: Run cross-session trend tests
+        run: python tests/test_trends.py
+
+      - name: Run account and trend UI tests
+        run: python tests/test_account_ui.py

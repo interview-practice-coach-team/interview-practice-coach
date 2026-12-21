@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 - 配置改由 **Streamlit Secrets** 提供（仓库里不放 `config.ini`），`core/config.py` 自动读取。
 - 依赖已按平台适配：Linux 云端用 `opencv-python-headless`，MediaPipe 只在 Windows 装，云端仪态参考用 YuNet + Haar 回退。
 - 语音可正常使用；云端建议在 Secrets 里设 `[asr] model = "tiny"`，冷启动更快。
-- **限制**：云端文件系统是临时的，历史记录只在当次运行期间保留，休眠/重启后清空（会话内保存、读回、损坏恢复仍正常）。其余功能不受影响。
+- **限制**：未配置 `[supabase]` 时，云端文件系统仍是临时的，历史记录会在休眠/重启后清空。配置 Supabase 并把仓库迁移中的 RLS 策略执行到项目后，登录用户的记录可跨重启保存，与其他账号隔离。
 
 完整步骤、Secrets 模板、验证清单与排错见 **`docs/云端部署.md`**。Secrets 示例在 `.streamlit/secrets.toml.example`。
 
@@ -108,6 +108,15 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 
 - 样例模式（mock）：不联网、确定性、可复现，用于演示流程与自测；界面明确标注"样例模式"。
 - 真实调用：走 OpenAI 兼容的 `/chat/completions`，仅用 `requests`，无额外 SDK；每次调用记入调用证据，失败自动重试一次，再失败明确提示且不丢进度。
+
+## 账号、云端保存与跨次趋势
+
+- 配置 `[supabase]` 后，应用显示“用户名＋密码”注册/登录；用户名由程序映射为内部虚拟邮箱交给 Supabase Auth，用户不需要提供真实邮箱。训练记录保存到 PostgreSQL，不再依赖 Streamlit 临时文件系统。
+- 训练记录表启用行级安全策略（RLS），`auth.uid()` 必须等于记录的 `user_id`，用户只能查看、保存或继续自己的训练。
+- 没有 Supabase 配置时继续使用本地 JSON，方便离线 Mock、课堂演示和自动测试。
+- 登录后侧边栏可打开“跨次训练趋势”，查看最近最多 10 次训练中四项表达成分的出现率与反复缺失项；不生成综合分数。
+- 数据库迁移、Secrets 配置、两账号隔离与重启验收步骤见 `docs/Supabase部署与验收.md`。
+- 三个人的原理讲解、现场演示和答辩问题见 `docs/三人讲解与答辩提纲.md`。
 
 ## 面试场景（同一套核验引擎，多类教练配置）
 
