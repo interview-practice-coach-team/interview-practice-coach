@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import html as _html
+import os
 import sys
 from pathlib import Path
 
@@ -22,7 +23,8 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from core import asr, face_tracker, interview, storage, voice
+from core import asr, face_tracker, interview, repository, storage, trends, voice
+from core.accounts import AuthError, SupabaseAuth, safe_account_label
 from core.config import load_config
 from core.llm import LLMError, build_interviewer
 from core import scenes
@@ -40,9 +42,16 @@ st.markdown(
 
 ROOT = Path(__file__).resolve().parent
 # 锚定项目根读取配置，避免从其他目录启动时静默退回默认值（密钥/访问码会丢失）
-cfg = load_config(ROOT / "config.ini")
+CONFIG_PATH = Path(os.environ.get("INTERVIEW_COACH_CONFIG") or (ROOT / "config.ini"))
+cfg = load_config(CONFIG_PATH)
 # 数据目录锚定到项目根目录，避免随启动目录漂移。
 DATA_DIR = (ROOT / cfg["data_dir"]).resolve() if not Path(cfg["data_dir"]).is_absolute() else Path(cfg["data_dir"]).resolve()
+CLOUD_ENABLED = repository.cloud_configured(cfg)
+
+if "account_session" not in st.session_state:
+    st.session_state.account_session = None
+if "auth_notice" not in st.session_state:
+    st.session_state.auth_notice = None
 
 
 def access_gate() -> None:
@@ -62,7 +71,69 @@ def access_gate() -> None:
     st.stop()
 
 
-access_gate()
+def account_gate() -> None:
+    """启用 Supabase 后先完成账号认证，未登录不加载任何训练仓库。"""
+    if st.session_state.get("account_session") is not None:
+        return
+    st.title("登录面试陪练官")
+    st.caption("登录后，训练记录会保存到你的个人账号，其他用户无法查看。")
+    if st.session_state.get("auth_notice"):
+        st.info(st.session_state.auth_notice)
+
+    auth = SupabaseAuth(str(cfg["supabase_url"]), str(cfg["supabase_anon_key"]))
+    login_tab, register_tab = st.tabs(["登录", "注册"])
+    with login_tab:
+        with st.form("login_form"):
+            identifier = st.text_input("用户名", key="login_username")
+            password = st.text_input("密码", type="password", key="login_password")
+            submitted = st.form_submit_button("登录")
+        st.caption("账号为 4—24 位英文字母、数字或下划线，不区分大小写。已有邮箱账号也可直接输入邮箱。")
+        if submitted:
+            try:
+                with st.spinner("正在登录…"):
+                    session = auth.sign_in_identifier(identifier, password)
+            except AuthError as exc:
+                st.error(str(exc))
+            else:
+                st.session_state.account_session = session
+                st.session_state.auth_notice = None
+                st.rerun()
+    with register_tab:
+        with st.form("register_form"):
+            new_username = st.text_input("用户名（4—24 位字母、数字或下划线）", key="register_username")
+            new_password = st.text_input("设置密码（至少 8 位）", type="password", key="register_password")
+            confirm_password = st.text_input("确认密码", type="password", key="register_confirm")
+            submitted = st.form_submit_button("注册")
+        if submitted:
+            if new_password != confirm_password:
+                st.error("两次输入的密码不一致")
+            else:
+                try:
+                    with st.spinner("正在创建账号…"):
+                        result = auth.sign_up_username(new_username, new_password)
+                except AuthError as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state.auth_notice = result.message
+                    st.session_state.account_session = result.session
+                    st.rerun()
+    st.stop()
+
+
+if CLOUD_ENABLED:
+    account_gate()
+else:
+    access_gate()
+
+try:
+    record_store = repository.build_record_store(
+        cfg,
+        session=st.session_state.get("account_session"),
+        base_dir=ROOT,
+    )
+except repository.AccountRequiredError as exc:
+    st.error(str(exc))
+    st.stop()
 
 if "interviewer" not in st.session_state:
     st.session_state.interviewer = build_interviewer(cfg)
@@ -197,6 +268,17 @@ st.sidebar.title("面试陪练官")
 st.sidebar.caption("一个能追溯反馈依据的 AI 面试训练应用")
 st.sidebar.info(f"当前模式：**{mode_label()}**")
 
+if CLOUD_ENABLED:
+    account = st.session_state.get("account_session")
+    st.sidebar.success(f"账号：{safe_account_label(account) if account else '已登录'}")
+    if st.sidebar.button("退出登录", key="btn_logout"):
+        if account is not None:
+            SupabaseAuth(str(cfg["supabase_url"]), str(cfg["supabase_anon_key"])).sign_out(account.access_token)
+        st.session_state.account_session = None
+        st.session_state.auth_notice = None
+        reset()
+        st.rerun()
+
 # 配置文件存在但读取失败（如 secrets.toml 带 BOM）时给出可见提示，
 # 避免云端静默退回样例模式却查不到原因。
 if cfg.get("config_error"):
@@ -215,7 +297,7 @@ with st.sidebar.expander("调用证据（可核验）"):
         st.caption("尚无调用记录")
 
 with st.sidebar.expander("历史记录"):
-    records = storage.list_records(str(DATA_DIR))
+    records = record_store.list_records()
     if not records:
         st.caption("暂无历史记录")
     else:
@@ -224,7 +306,7 @@ with st.sidebar.expander("历史记录"):
         picked = records[options.index(choice)]
         c_view, c_cont = st.columns(2)
         if c_view.button("查看", key="btn_view"):
-            loaded, status = storage.load_record(picked["path"])
+            loaded, status = record_store.load_record(picked["path"])
             if loaded:
                 st.session_state.record = loaded
                 st.session_state.review_status = status
@@ -235,7 +317,7 @@ with st.sidebar.expander("历史记录"):
             else:
                 st.session_state.error = f"读取失败：{status}"
         if c_cont.button("继续此训练", key="btn_cont"):
-            loaded, status = storage.load_record(picked["path"])
+            loaded, status = record_store.load_record(picked["path"])
             if loaded:
                 st.session_state.record = loaded
                 try:
@@ -256,6 +338,11 @@ with st.sidebar.expander("历史记录"):
             else:
                 st.session_state.error = f"读取失败：{status}"
 
+if st.sidebar.button("查看训练趋势", key="btn_trend"):
+    st.session_state.stage = "trend"
+    st.session_state.error = None
+    st.rerun()
+
 
 def component_table(components: dict):
     # 用 Markdown 表格而不是 st.table：st.table/st.dataframe 依赖 pyarrow
@@ -275,7 +362,7 @@ def render_feedback(turn: dict):
     answer = turn.get("answer", "")
     quotes = [c.get("quote", "") for c in comments.values() if isinstance(c, dict)]
     if answer and any(q for q in quotes if q):
-        st.markdown("**你的回答**（高亮为程序核验到的原文引用）")
+        st.markdown("**回答原文（可核验证据）** · 高亮部分是程序确认存在过的原句")
         st.markdown(highlight_answer(answer, quotes), unsafe_allow_html=True)
     qcomment = comments.get("切题") if isinstance(comments.get("切题"), dict) else {}
     qtext = qcomment.get("text", "") if qcomment else ""
@@ -303,7 +390,7 @@ def render_feedback(turn: dict):
                 selected.append((key, comment))
         if not selected:
             continue
-        st.markdown(f"**{title}**")
+        st.markdown(f"**AI 判断 · {title}**")
         for key, c in selected:
             qok = checks.get(f"{key}_quote_ok")
             vague = checks.get(f"{key}_vague")
@@ -418,30 +505,36 @@ if st.session_state.stage == "setup":
         role = st.text_input("你的角色", value="候选人")
         goal = st.text_input("这次想练什么", value="练习用具体事例回答问题，而不是空泛表态")
         background = st.text_input("必要背景（可选）", value="", placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员")
-        job_title = st.text_input(
-            "目标岗位（可选）",
-            value="",
-            placeholder="例如：Python 后端实习生",
-            max_chars=160,
-        )
-        experience_level = st.selectbox(
-            "目标经验阶段",
-            ["不指定", "应届 / 实习", "初级（1–3 年）", "中高级（3 年以上）"],
-        )
-        job_description = st.text_area(
-            "招聘描述 / JD（可选）",
-            value="",
-            height=120,
-            placeholder="粘贴岗位职责和任职要求；建议删除公司联系人、邮箱等个人信息。",
-            max_chars=8000,
-        )
+        with st.expander("岗位 / JD 增强（可选）", expanded=False):
+            job_title = st.text_input(
+                "目标岗位（可选）",
+                value="",
+                placeholder="例如：Python 后端实习生",
+                max_chars=160,
+            )
+            experience_level = st.selectbox(
+                "目标经验阶段",
+                ["不指定", "应届 / 实习", "初级（1–3 年）", "中高级（3 年以上）"],
+            )
+            job_description = st.text_area(
+                "招聘描述 / JD（可选）",
+                value="",
+                height=120,
+                placeholder="粘贴岗位职责和任职要求；建议删除公司联系人、邮箱等个人信息。",
+                max_chars=8000,
+            )
+            st.caption(
+                "提供 JD 后，真实 AI 会先提炼岗位能力地图，每道题对应一项已核验的 JD 要求，"
+                "并根据回答证据更新覆盖情况。岗位资料会发送给模型服务，请勿粘贴联系方式等敏感信息。"
+            )
         input_mode = st.radio("回答方式", ["文字输入", "口头回答"], horizontal=True)
-        min_rounds = st.number_input("最少问答轮数", min_value=1, max_value=10, value=cfg["min_rounds"])
-        st.caption(
-            "提供 JD 后，真实 AI 会先提炼岗位能力地图，每道题对应一项已核验的 JD 要求，"
-            "并根据回答证据更新覆盖情况。"
-            "真实 AI 模式下，岗位资料和回答会发送给配置的模型服务处理；请勿粘贴简历中的联系方式等敏感信息。"
-            "样例模式使用固定题目，不会按岗位定制；不会声称知道某公司的内部题库。"
+        default_rounds = min(10, max(4, int(cfg["min_rounds"])))
+        min_rounds = st.number_input(
+            "最少问答轮数",
+            min_value=4,
+            max_value=10,
+            value=default_rounds,
+            help="至少完成 4 轮，确保追问、反馈和对比都有足够上下文。",
         )
         submitted = st.form_submit_button("开始训练")
     if submitted:
@@ -480,7 +573,13 @@ elif st.session_state.stage in ("answering", "feedback"):
     rec = st.session_state.record
     q = st.session_state.current_question
     st.title(rec["scene"])
-    st.caption(f"角色：{rec['role']} · 目标：{rec['goal']} · 已完成 {len([t for t in rec['rounds'] if 'answer' in t])} 轮")
+    done_rounds = len([t for t in rec["rounds"] if "answer" in t])
+    required_rounds = max(4, int(rec.get("min_rounds", cfg["min_rounds"])))
+    st.caption(f"角色：{rec['role']} · 目标：{rec['goal']}")
+    st.progress(
+        min(1.0, done_rounds / required_rounds),
+        text=f"训练进度：已完成 {done_rounds}/{required_rounds} 轮",
+    )
     if rec.get("background"):
         st.caption(f"背景：{rec['background']}")
     if rec.get("job_title"):
@@ -497,6 +596,8 @@ elif st.session_state.stage in ("answering", "feedback"):
 
     st.markdown("### 面试官提问")
     st.markdown(f"**{q['question']}**")
+    if q.get("fallback_used"):
+        st.info("模型给出的追问引用未通过核验，本题已由程序使用上一轮已核验原话生成安全追问。")
     if q.get("competency_name"):
         st.markdown(f"**本题考察能力：{q['competency_name']}**")
         st.caption(f"对应招聘要求：{q.get('requirement_quote', '')}")
@@ -740,13 +841,85 @@ elif st.session_state.stage in ("answering", "feedback"):
                 st.rerun()
         with c2:
             if st.button("结束并保存", disabled=done_rounds < int(rec.get("min_rounds", cfg["min_rounds"]))):
-                ok, msg = storage.save_record(rec, str(DATA_DIR))
-                st.session_state.error = None if ok else msg
-                st.session_state.stage = "done"
-                st.session_state.success_msg = None
-                st.session_state.save_status = msg
+                ok, msg = record_store.save_record(rec)
+                if ok:
+                    st.session_state.error = None
+                    st.session_state.stage = "done"
+                    st.session_state.success_msg = None
+                    st.session_state.save_status = msg
+                else:
+                    # 保存失败必须留在当前反馈页：回答、反馈和重答都还在内存中，
+                    # 用户可检查网络或登录状态后直接再次点击保存。
+                    st.session_state.error = msg
+                    st.session_state.success_msg = None
+                    st.session_state.save_status = None
                 st.rerun()
 
+
+elif st.session_state.stage == "trend":
+    st.title("跨次训练趋势")
+    st.caption("只比较表达成分的出现与缺失，不生成综合分数。")
+    summaries = record_store.list_records()
+    loaded_records = []
+    read_failures = 0
+    for item in summaries:
+        loaded, status = record_store.load_record(item["path"])
+        if loaded is not None:
+            loaded_records.append(loaded)
+        else:
+            read_failures += 1
+    analysis = trends.build_training_trend(loaded_records, max_sessions=10)
+    if read_failures:
+        st.warning(f"有 {read_failures} 条历史记录暂时无法读取，本次趋势仅统计成功读取的记录。")
+    if analysis["total_sessions"] == 0:
+        st.info("还没有可统计的训练记录。完成并保存一次训练后，这里会开始整理变化。")
+    else:
+        st.markdown(
+            f"**训练 {analysis['total_sessions']} 次** · "
+            f"共 {analysis['total_rounds']} 轮 · 最近最多统计 {analysis['window_size']} 次"
+        )
+        if analysis["total_sessions"] < 2:
+            st.info("当前只有一次训练。再完成一次后，可以比较每次训练的变化。")
+        st.markdown("### 四项表达成分出现率")
+        for name in trends.COMPONENT_NAMES:
+            info = analysis["components"][name]
+            if info["rate"] is None:
+                st.markdown(f"**{name}**：暂无可统计的判定数据")
+            else:
+                st.markdown(
+                    f"**{name}**：出现 {info['present']} 次，缺失 {info['missing']} 次，"
+                    f"出现率 **{info['rate']:.1f}%**"
+                )
+                st.progress(int(round(info["rate"])))
+        if analysis["repeated_missing"]:
+            st.markdown("### 反复缺失的表达成分")
+            for item in analysis["repeated_missing"][:4]:
+                st.markdown(
+                    f"- **{item['name']}**：缺失 {item['missing_rounds']} 轮"
+                    + (
+                        f"（{item['missing_rate']:.1f}%）"
+                        if item["missing_rate"] is not None
+                        else ""
+                    )
+                )
+        else:
+            st.success("当前统计范围内，四项成分没有出现反复缺失。")
+        st.markdown("### 各次训练的出现率")
+        lines = ["| 时间 | 场景 | 轮次 | 具体经历 | 自己的行动 | 结果 | 数字 |", "|---|---|---:|---:|---:|---:|---:|"]
+        for item in analysis["sessions"]:
+            rates = [
+                "—" if item["presence_rate"][name] is None else f"{item['presence_rate'][name]:.0f}%"
+                for name in trends.COMPONENT_NAMES
+            ]
+            lines.append(
+                f"| {item['created_at'][:16]} | {item['scene'] or '未命名'} | {item['round_count']} | "
+                + " | ".join(rates)
+                + " |"
+            )
+        st.markdown("\n".join(lines))
+    if st.button("返回开始页", key="trend_back"):
+        reset()
+        st.rerun()
 
 elif st.session_state.stage == "done":
     rec = st.session_state.record
