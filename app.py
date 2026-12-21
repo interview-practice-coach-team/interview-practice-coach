@@ -81,16 +81,17 @@ def account_gate() -> None:
         st.info(st.session_state.auth_notice)
 
     auth = SupabaseAuth(str(cfg["supabase_url"]), str(cfg["supabase_anon_key"]))
-    login_tab, register_tab, reset_tab = st.tabs(["登录", "注册", "找回密码"])
+    login_tab, register_tab = st.tabs(["登录", "注册"])
     with login_tab:
         with st.form("login_form"):
-            email = st.text_input("邮箱", key="login_email")
+            identifier = st.text_input("用户名", key="login_username")
             password = st.text_input("密码", type="password", key="login_password")
             submitted = st.form_submit_button("登录")
+        st.caption("账号为 4—24 位英文字母、数字或下划线，不区分大小写。已有邮箱账号也可直接输入邮箱。")
         if submitted:
             try:
                 with st.spinner("正在登录…"):
-                    session = auth.sign_in(email, password)
+                    session = auth.sign_in_identifier(identifier, password)
             except AuthError as exc:
                 st.error(str(exc))
             else:
@@ -99,33 +100,23 @@ def account_gate() -> None:
                 st.rerun()
     with register_tab:
         with st.form("register_form"):
-            new_email = st.text_input("注册邮箱", key="register_email")
+            new_username = st.text_input("用户名（4—24 位字母、数字或下划线）", key="register_username")
             new_password = st.text_input("设置密码（至少 8 位）", type="password", key="register_password")
+            confirm_password = st.text_input("确认密码", type="password", key="register_confirm")
             submitted = st.form_submit_button("注册")
         if submitted:
-            try:
-                with st.spinner("正在创建账号…"):
-                    result = auth.sign_up(new_email, new_password)
-            except AuthError as exc:
-                st.error(str(exc))
+            if new_password != confirm_password:
+                st.error("两次输入的密码不一致")
             else:
-                st.session_state.auth_notice = result.message
-                if result.session is not None:
+                try:
+                    with st.spinner("正在创建账号…"):
+                        result = auth.sign_up_username(new_username, new_password)
+                except AuthError as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state.auth_notice = result.message
                     st.session_state.account_session = result.session
-                st.rerun()
-    with reset_tab:
-        st.caption("我们会向你的邮箱发送密码重置链接。")
-        with st.form("reset_form"):
-            reset_email = st.text_input("注册邮箱", key="reset_email")
-            submitted = st.form_submit_button("发送重置邮件")
-        if submitted:
-            try:
-                with st.spinner("正在发送重置邮件…"):
-                    auth.request_password_reset(reset_email)
-            except AuthError as exc:
-                st.error(str(exc))
-            else:
-                st.success("重置邮件已发送，请检查收件箱和垃圾邮件。")
+                    st.rerun()
     st.stop()
 
 
@@ -279,7 +270,7 @@ st.sidebar.info(f"当前模式：**{mode_label()}**")
 
 if CLOUD_ENABLED:
     account = st.session_state.get("account_session")
-    st.sidebar.success(f"账号：{safe_account_label(account.email) if account else '已登录'}")
+    st.sidebar.success(f"账号：{safe_account_label(account) if account else '已登录'}")
     if st.sidebar.button("退出登录", key="btn_logout"):
         if account is not None:
             SupabaseAuth(str(cfg["supabase_url"]), str(cfg["supabase_anon_key"])).sign_out(account.access_token)

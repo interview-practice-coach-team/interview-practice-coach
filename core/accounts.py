@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
 import requests
+
+INTERNAL_EMAIL_DOMAIN = "student.interview-practice-coach.invalid"
+USERNAME_PATTERN = re.compile(r"^[a-z0-9_]{4,24}$")
 
 
 class AuthError(RuntimeError):
@@ -24,6 +28,7 @@ class AuthSession:
     user_id: str
     email: str
     expires_in: int = 0
+    username: str = ""
 
 
 @dataclass(frozen=True)
@@ -43,13 +48,38 @@ def _session_from_payload(payload: dict[str, Any]) -> AuthSession | None:
     user = raw.get("user") if isinstance(raw.get("user"), dict) else payload.get("user", {})
     if not isinstance(user, dict):
         user = {}
+    email = str(user.get("email") or "")
+    metadata = user.get("user_metadata") if isinstance(user.get("user_metadata"), dict) else {}
+    username = str(metadata.get("username") or "").strip().lower()
+    if not username and email.lower().endswith(f"@{INTERNAL_EMAIL_DOMAIN}"):
+        username = email.split("@", 1)[0].lower()
     return AuthSession(
         access_token=token,
         refresh_token=str(raw.get("refresh_token") or ""),
         user_id=str(user.get("id") or ""),
-        email=str(user.get("email") or ""),
+        email=email,
         expires_in=int(raw.get("expires_in") or 0),
+        username=username,
     )
+
+
+def normalize_username(username: str) -> str:
+    value = str(username or "").strip().lower()
+    if not USERNAME_PATTERN.fullmatch(value):
+        raise AuthError("用户名需为 4—24 位，只能包含英文字母、数字和下划线")
+    return value
+
+
+def username_to_auth_email(username: str) -> str:
+    return f"{normalize_username(username)}@{INTERNAL_EMAIL_DOMAIN}"
+
+
+def login_identifier_to_email(identifier: str) -> str:
+    """用户名转为内部邮箱；已有邮箱账号保持原样以兼容历史数据。"""
+    value = str(identifier or "").strip()
+    if "@" in value:
+        return value.lower()
+    return username_to_auth_email(value)
 
 
 class SupabaseAuth:
@@ -125,6 +155,30 @@ class SupabaseAuth:
             )
         return AuthResult(session=session, confirmation_required=False, message="注册并登录成功。")
 
+    def sign_up_username(self, username: str, password: str) -> AuthResult:
+        canonical = normalize_username(username)
+        if len(password) < 8:
+            raise AuthError("密码至少需要 8 位")
+        response = self._request(
+            "POST",
+            "/auth/v1/signup",
+            json={
+                "email": f"{canonical}@{INTERNAL_EMAIL_DOMAIN}",
+                "password": password,
+                "data": {"username": canonical},
+            },
+        )
+        try:
+            session = _session_from_payload(response.json())
+        except Exception:
+            session = None
+        if session is None:
+            raise AuthError(
+                "注册后未获得登录会话。请在 Supabase 关闭邮箱确认后再试，"
+                "用户名账号不需要验证虚拟邮箱。"
+            )
+        return AuthResult(session=session, confirmation_required=False, message="注册并登录成功。")
+
     def sign_in(self, email: str, password: str) -> AuthSession:
         response = self._request(
             "POST",
@@ -138,6 +192,10 @@ class SupabaseAuth:
         if session is None or not session.user_id:
             raise AuthError("登录结果无效，请稍后重试")
         return session
+
+    def sign_in_identifier(self, identifier: str, password: str) -> AuthSession:
+        """界面统一入口：普通字符串按用户名处理，含 @ 的输入兼容旧邮箱账号。"""
+        return self.sign_in(login_identifier_to_email(identifier), password)
 
     def refresh(self, refresh_token: str) -> AuthSession:
         if not refresh_token:
@@ -170,9 +228,15 @@ class SupabaseAuth:
         return True
 
 
-def safe_account_label(email: str) -> str:
+def safe_account_label(account: str | AuthSession) -> str:
     """返回用于界面的简短账号标签，不暴露令牌。"""
-    email = (email or "").strip().lower()
+    if isinstance(account, AuthSession) and account.username:
+        return account.username
+    email = (account.email if isinstance(account, AuthSession) else account) or ""
+    email = email.strip().lower()
+    suffix = f"@{INTERNAL_EMAIL_DOMAIN}"
+    if email.endswith(suffix):
+        return email[:-len(suffix)]
     if "@" not in email:
         return quote(email[:24]) or "已登录用户"
     return email

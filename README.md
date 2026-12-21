@@ -111,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 
 ## 账号、云端保存与跨次趋势
 
-- 配置 `[supabase]` 后，应用先显示邮箱注册/登录；训练记录保存到 PostgreSQL，不再依赖 Streamlit 临时文件系统。
+- 配置 `[supabase]` 后，应用显示“用户名＋密码”注册/登录；用户名由程序映射为内部虚拟邮箱交给 Supabase Auth，用户不需要提供真实邮箱。训练记录保存到 PostgreSQL，不再依赖 Streamlit 临时文件系统。
 - 训练记录表启用行级安全策略（RLS），`auth.uid()` 必须等于记录的 `user_id`，用户只能查看、保存或继续自己的训练。
 - 没有 Supabase 配置时继续使用本地 JSON，方便离线 Mock、课堂演示和自动测试。
 - 登录后侧边栏可打开“跨次训练趋势”，查看最近最多 10 次训练中四项表达成分的出现率与反复缺失项；不生成综合分数。

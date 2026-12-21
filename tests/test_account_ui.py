@@ -50,7 +50,11 @@ def test_cloud_configuration_shows_account_gate_before_training():
     assert "登录面试陪练官" in titles, titles
     labels = [b.label for b in at.button]
     assert "登录" in labels and "注册" in labels, labels
+    assert "发送重置邮件" not in labels, "用户名账号没有真实邮箱，不能再显示邮件找回"
     assert not any(t.label == "面试场景" for t in at.selectbox), "未登录不应进入训练表单"
+    input_labels = [x.label for x in at.text_input]
+    assert "用户名" in input_labels and "密码" in input_labels, input_labels
+    assert all("用户名" in label or "密码" in label for label in input_labels), input_labels
     print("OK 云端配置先进入账号入口")
 
 

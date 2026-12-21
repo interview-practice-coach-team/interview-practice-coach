@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add real email/password accounts, persistent per-user training records, and cross-session trend analysis while preserving the offline local workflow.
+**Goal:** Add username/password accounts, persistent per-user training records, and cross-session trend analysis while preserving the offline local workflow.
 
 **Architecture:** Supabase Auth owns identities and access tokens. Supabase PostgreSQL stores each complete training record as JSONB, protected by row-level security. A small repository boundary selects the authenticated cloud store or the existing local JSON store. Trend calculations are pure Python functions over a user's saved records.
 

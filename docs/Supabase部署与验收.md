@@ -5,10 +5,8 @@
 1. 在 Supabase 新建项目，进入 **Project Settings → API**。
 2. 记录 `Project URL` 和 `anon public key`。不要把 `service_role key` 放进 Streamlit。
 3. 在 SQL Editor 中执行：`supabase/migrations/202612210001_training_records.sql`
-4. 在 **Authentication → Providers → Email** 启用邮箱密码登录。课程演示建议保留邮箱确认。
-5. 在 **Authentication → URL Configuration** 中填写 Streamlit 网站地址和本地地址：
-   - `https://你的应用.streamlit.app`
-   - `http://localhost:8501`
+4. 在 **Authentication → Providers → Email** 启用密码登录，并**关闭 Confirm email**。用户名账号使用内部虚拟邮箱，无法接收确认邮件。
+5. 用户名规则为 4—24 位英文字母、数字或下划线，统一转换为小写。程序内部会映射成 `用户名@student.interview-practice-coach.invalid`，用户界面只显示用户名。
 
 ## 二、配置 Streamlit Cloud
 
@@ -38,9 +36,9 @@ records_table = training_records
 
 ### 数据隔离
 
-1. 注册并登录账号 A，完成一次训练并保存。
+1. 注册用户名 `student_a` 并设置密码，完成一次训练并保存。
 2. 在 Supabase Table Editor 确认 `training_records` 出现一条 `user_id=A` 的记录。
-3. 退出登录，注册并登录账号 B。
+3. 退出登录，注册用户名 `student_b` 并设置密码。
 4. 确认 B 的历史记录为空，也无法通过修改 `session_id` 查看 A 的记录。
 5. 用浏览器开发者工具确认请求携带的是 B 的用户 JWT，仓库中没有 `service_role key`。
 
@@ -81,8 +79,8 @@ python tests/test_app.py
 
 ## 五、常见问题
 
-- **注册后登录不了**：检查是否已点邮箱确认链接。
+- **注册时提示未获得会话**：到 Supabase Authentication → Providers → Email，关闭 Confirm email 后再试。
 - **看不到历史**：先确认当前邮箱和 `user_id`，再检查 SQL 迁移与 RLS。
-- **保存提示登录过期**：退出后重新登录；课程演示会话有效期通常约一小时。
+- **保存提示登录过期**：退出后重新登录；课程演示会话有效期通常约一小时。用户名使用虚拟邮箱，找回密码邮件不可用，当前版本需由管理员在 Supabase 后台重置。
 - **页面一直像没有记录**：在 Supabase Logs 查看 PostgREST 是否返回 401、403 或表不存在。
 - **误填 service role key**：立即在 Supabase 轮换密钥；应用只需要 anon key。

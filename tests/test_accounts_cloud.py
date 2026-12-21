@@ -13,7 +13,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.accounts import AuthError, SupabaseAuth, safe_account_label
+from core.accounts import (
+    INTERNAL_EMAIL_DOMAIN,
+    AuthError,
+    SupabaseAuth,
+    login_identifier_to_email,
+    normalize_username,
+    safe_account_label,
+    username_to_auth_email,
+)
 from core.cloud_store import CloudTrainingStore
 
 
@@ -76,6 +84,86 @@ def test_sign_up_with_confirmation():
     result = auth.sign_up("b@example.com", "password123")
     check("需邮箱确认的注册不冒充已登录", result.session is None and result.confirmation_required)
     check("注册结果有用户可读提示", "邮箱" in result.message)
+
+
+def test_username_sign_up_uses_synthetic_email_and_metadata():
+    http = FakeHttp([
+        FakeResponse(200, {
+            "access_token": "access-u",
+            "refresh_token": "refresh-u",
+            "expires_in": 3600,
+            "user": {
+                "id": "user-u",
+                "email": f"wang_123@{INTERNAL_EMAIL_DOMAIN}",
+                "user_metadata": {"username": "wang_123"},
+            },
+        })
+    ])
+    auth = SupabaseAuth("https://project.supabase.co", "anon", http=http)
+    result = auth.sign_up_username("  Wang_123  ", "password123")
+    session = result.session
+    payload = http.calls[0][2]["json"]
+    check("用户名统一转为小写", normalize_username("  Wang_123  ") == "wang_123")
+    check("用户名映射为内部登录标识", payload["email"] == f"wang_123@{INTERNAL_EMAIL_DOMAIN}", str(payload))
+    check("原始用户名保存在用户元数据", payload["data"] == {"username": "wang_123"}, str(payload))
+    check("登录会话保留可读用户名", session.username == "wang_123", str(session))
+    check("内部标识不会展示给用户", safe_account_label(session) == "wang_123", safe_account_label(session))
+
+
+def test_username_sign_in_accepts_username_and_legacy_email():
+    http = FakeHttp([
+        FakeResponse(200, {
+            "access_token": "u-token",
+            "refresh_token": "u-refresh",
+            "user": {
+                "id": "u1",
+                "email": f"student01@{INTERNAL_EMAIL_DOMAIN}",
+                "user_metadata": {"username": "student01"},
+            },
+        }),
+        FakeResponse(200, {
+            "access_token": "e-token",
+            "refresh_token": "e-refresh",
+            "user": {"id": "e1", "email": "legacy@example.com", "user_metadata": {}},
+        }),
+    ])
+    auth = SupabaseAuth("https://project.supabase.co", "anon", http=http)
+    session = auth.sign_in_identifier("Student01", "password123")
+    legacy = auth.sign_in_identifier("Legacy@Example.com", "password123")
+    check("用户名登录映射到内部邮箱", http.calls[0][2]["json"]["email"] == f"student01@{INTERNAL_EMAIL_DOMAIN}")
+    check("用户名登录解析元数据名称", session.username == "student01")
+    check("已有邮箱账号保持兼容", http.calls[1][2]["json"]["email"] == "legacy@example.com" and legacy.email == "legacy@example.com")
+    check("旧邮箱同样可作为登录标识", login_identifier_to_email("legacy@example.com") == "legacy@example.com")
+
+
+def test_invalid_username_is_rejected_before_network_request():
+    http = FakeHttp([])
+    auth = SupabaseAuth("https://project.supabase.co", "anon", http=http)
+    for bad in ("abc", "中文账号", "bad-name", "a" * 25):
+        try:
+            auth.sign_up_username(bad, "password123")
+        except AuthError as exc:
+            check(f"拒绝非法用户名 {bad[:8]}", "用户名" in str(exc), str(exc))
+        else:
+            raise AssertionError(f"非法用户名应被拒绝: {bad}")
+    check("非法用户名不发送网络请求", len(http.calls) == 0)
+    try:
+        username_to_auth_email("bad-name")
+    except AuthError:
+        check("用户名映射函数拒绝非法字符", True)
+    else:
+        raise AssertionError("映射内部邮箱时也必须校验用户名")
+
+
+def test_synthetic_username_signup_must_return_session():
+    http = FakeHttp([FakeResponse(200, {"user": {"id": "u2"}, "session": None})])
+    auth = SupabaseAuth("https://project.supabase.co", "anon", http=http)
+    try:
+        auth.sign_up_username("student02", "password123")
+    except AuthError as exc:
+        check("虚拟邮箱注册不伪装成等待邮件确认", "关闭邮箱确认" in str(exc), str(exc))
+    else:
+        raise AssertionError("没有会话时用户名注册应提示配置问题")
 
 
 def test_expired_token_error_is_recoverable():
@@ -147,6 +235,10 @@ def test_account_label_keeps_email_readable():
 def main():
     test_password_sign_in()
     test_sign_up_with_confirmation()
+    test_username_sign_up_uses_synthetic_email_and_metadata()
+    test_username_sign_in_accepts_username_and_legacy_email()
+    test_invalid_username_is_rejected_before_network_request()
+    test_synthetic_username_signup_must_return_session()
     test_expired_token_error_is_recoverable()
     test_cloud_upsert_and_read_back()
     test_cloud_read_back_mismatch()
