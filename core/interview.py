@@ -69,7 +69,143 @@ def _job_context(record: dict) -> dict:
         "job_title": record.get("job_title", ""),
         "experience_level": record.get("experience_level", ""),
         "job_description": record.get("job_description", "")[:8000],
+        "job_competencies": _job_competencies(record),
+        "job_coverage": _job_competency_coverage(record),
     }
+
+
+def _job_competencies(record: dict) -> list[dict]:
+    competencies = record.get("job_competencies", [])
+    return [item for item in competencies if isinstance(item, dict)]
+
+
+def _job_competency_coverage(record: dict) -> list[dict]:
+    coverage = []
+    for competency in _job_competencies(record):
+        requirement = competency.get("requirement_quote", "")
+        matched = []
+        attempted = False
+        for round_number, turn in enumerate(record.get("rounds", []), 1):
+            if (
+                turn.get("competency_id") != competency.get("id")
+                and turn.get("requirement_quote") != requirement
+            ):
+                continue
+            attempted = True
+            alignment = turn.get("feedback", {}).get("job_alignment", {})
+            checks = turn.get("checks", {})
+            if (
+                isinstance(alignment, dict)
+                and checks.get("job_requirement_quote_ok") is True
+                and checks.get("job_answer_quote_ok") is True
+                and checks.get("job_alignment_status_valid") is True
+                and checks.get("job_alignment_note_present") is True
+                and checks.get("job_requirement_matches_question", True) is not False
+                and alignment.get("requirement_quote") == requirement
+            ):
+                matched.append(
+                    {
+                        "status": alignment.get("status", "无法判断"),
+                        "note": alignment.get("note", ""),
+                        "answer_quote": alignment.get("answer_quote", ""),
+                        "round": round_number,
+                    }
+                )
+        coverage.append(
+            {
+                "competency_id": competency.get("id", ""),
+                "name": competency.get("name", ""),
+                "requirement_quote": requirement,
+                "status": (
+                    matched[-1]["status"]
+                    if matched
+                    else "无法判断" if attempted else "未覆盖"
+                ),
+                "note": matched[-1]["note"] if matched else "",
+                "answer_quote": matched[-1]["answer_quote"] if matched else "",
+                "round": matched[-1]["round"] if matched else None,
+            }
+        )
+    return coverage
+
+
+def extract_job_competencies(
+    interviewer: BaseInterviewer, record: dict
+) -> list[dict]:
+    """Extract JD competencies and retain only items backed by exact JD quotes."""
+    description = record.get("job_description", "")
+    if not description or getattr(interviewer, "provider", "") == "mock":
+        record["job_competencies"] = []
+        return []
+
+    context = _job_context(record)
+    result = interviewer.generate_job_competencies(context)
+    issues: list[str] = []
+
+    def checked_items(payload: dict) -> tuple[list[dict], list[str]]:
+        payload_issues = []
+        items = payload.get("competencies") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return [], ["能力地图格式无效"]
+        valid = []
+        seen_quotes = set()
+        for item in items[:8]:
+            if not isinstance(item, dict):
+                payload_issues.append("能力点格式无效")
+                continue
+            name = item.get("name", "")
+            quote = item.get("requirement_quote", "")
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 60:
+                payload_issues.append("能力点名称缺失或过长")
+                continue
+            if (
+                not isinstance(quote, str)
+                or len(quote.strip()) < 4
+                or quote.strip() not in description
+            ):
+                payload_issues.append("能力点要求引用未在招聘描述中找到")
+                continue
+            quote = quote.strip()
+            if quote in seen_quotes:
+                continue
+            seen_quotes.add(quote)
+            valid.append(
+                {
+                    "id": f"job-competency-{len(valid) + 1}",
+                    "name": name.strip(),
+                    "requirement_quote": quote,
+                }
+            )
+        if not valid:
+            payload_issues.append("没有可核验的岗位能力点")
+        return valid, payload_issues
+
+    competencies, issues = checked_items(result)
+    retries = 0
+    if issues:
+        retries = 1
+        correction = (
+            "上次能力地图校验失败："
+            + "；".join(issues)
+            + "。只返回招聘描述中能逐字找到的连续原文要求；"
+            "若无可提取项，返回空 competencies 列表。"
+        )
+        result = interviewer.generate_job_competencies(context, correction)
+        competencies, issues = checked_items(result)
+
+    record["job_competencies"] = competencies
+    record["call_log"].append(
+        _call_log_entry(
+            "job_competencies",
+            {"job_title": record.get("job_title", "")},
+            {
+                "count": len(competencies),
+                "issues": issues,
+                "retries": retries,
+            },
+        )
+    )
+    return competencies
 
 
 def _question_history_item(turn: dict) -> dict:
@@ -87,6 +223,8 @@ def _question_history_item(turn: dict) -> dict:
         "answer": turn["answer"],
         "question_basis": turn.get("question_basis", ""),
         "requirement_quote": turn.get("requirement_quote", ""),
+        "competency_id": turn.get("competency_id", ""),
+        "competency_name": turn.get("competency_name", ""),
         "job_alignment": {
             key: alignment.get(key, "") for key in ("status", "note")
         },
@@ -108,6 +246,7 @@ def _generate_checked_feedback(
     job_title: str = "",
     experience_level: str = "",
     question_requirement_quote: str = "",
+    question_competency_name: str = "",
 ) -> tuple[dict, dict, list[str], int]:
     instructions = []
     job_context = {
@@ -127,7 +266,9 @@ def _generate_checked_feedback(
         )
     if question_requirement_quote:
         instructions.append(
-            "【本题考察的岗位依据】"
+            "【本题考察的能力】"
+            + (question_competency_name + "\n" if question_competency_name else "")
+            + "【本题考察的岗位依据】"
             + question_requirement_quote
             + "\njob_alignment.requirement_quote 必须与本题考察依据完全一致；"
             "只判断本次回答对这项要求的体现，不要改成招聘描述中的其他要求。"
@@ -201,6 +342,11 @@ def generate_feedback(
         job_title=record.get("job_title", ""),
         experience_level=record.get("experience_level", ""),
         question_requirement_quote=question_requirement_quote,
+        question_competency_name=(
+            question_context.get("competency_name", "")
+            if question_requirement_quote
+            else ""
+        ),
     )
 
     components = component_summary(
@@ -239,6 +385,8 @@ def generate_feedback(
             {
                 "question_basis": question_context.get("question_basis", "general"),
                 "requirement_quote": question_requirement_quote,
+                "competency_id": question_context.get("competency_id", ""),
+                "competency_name": question_context.get("competency_name", ""),
                 "question_checks": question_checks,
             }
         )
@@ -364,6 +512,10 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         bool(context["job_description"])
         and getattr(interviewer, "provider", "") != "mock"
     )
+    competencies = context["job_competencies"]
+    competency_quotes = {
+        item["requirement_quote"]: item for item in competencies
+    }
     result = interviewer.generate_next_question(
         record.get("scene", ""), history, context
     )
@@ -372,10 +524,27 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         requirement_quote = ""
     issues = []
     requirement_quote_ok = None
-    if has_job_description and requirement_quote:
+    if has_job_description and competencies:
+        requirement_quote = requirement_quote.strip()
+        requirement_quote_ok = requirement_quote in competency_quotes
+        if not requirement_quote_ok:
+            issues.append("题目没有选择能力地图中的已核验要求")
+            correction = (
+                "上次问题没有绑定能力地图中的岗位要求。请从给定能力地图选择一项，"
+                "将 requirement_quote 原样返回为该能力点的 requirement_quote；不得改写或编造。"
+            )
+            result = interviewer.generate_next_question(
+                record.get("scene", ""), history, context, correction
+            )
+            requirement_quote = result.get("requirement_quote", "")
+            if not isinstance(requirement_quote, str):
+                requirement_quote = ""
+            requirement_quote = requirement_quote.strip()
+            requirement_quote_ok = requirement_quote in competency_quotes
+            issues = [] if requirement_quote_ok is not False else issues
+    elif has_job_description and requirement_quote:
         requirement_quote_ok = (
-            isinstance(requirement_quote, str)
-            and len(requirement_quote.strip()) >= 4
+            len(requirement_quote.strip()) >= 4
             and requirement_quote.strip() in context["job_description"]
         )
         if not requirement_quote_ok:
@@ -391,11 +560,11 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             if not isinstance(requirement_quote, str):
                 requirement_quote = ""
             requirement_quote_ok = (
-                isinstance(requirement_quote, str)
-                and len(requirement_quote.strip()) >= 4
+                len(requirement_quote.strip()) >= 4
                 and requirement_quote.strip() in context["job_description"]
             ) if requirement_quote else None
             issues = [] if requirement_quote_ok is not False else issues
+    competency = competency_quotes.get(requirement_quote.strip())
     q = result.get("question", "")
     follow = result.get("followup_quote", "") or ""
 
@@ -422,6 +591,8 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         "question": q,
         "followup_quote": follow,
         "requirement_quote": requirement_quote,
+        "competency_id": competency.get("id", "") if competency else "",
+        "competency_name": competency.get("name", "") if competency else "",
         "question_basis": (
             "job_description"
             if requirement_quote_ok is True
@@ -465,6 +636,7 @@ def add_reanswer(
                 and turn.get("question_checks", {}).get("requirement_quote_ok") is True
                 else ""
             ),
+            turn.get("competency_name", ""),
         )
         entry["feedback"] = {
             "comments": fb.get("comments", {}),
@@ -532,8 +704,41 @@ def build_summary(record: dict) -> dict:
                 "round": i,
             }
     top = sorted(freq.items(), key=lambda kv: -kv[1])
-    coverage = list(job_coverage.values())
-    priority = {"暂未体现": 0, "部分体现": 1, "无法判断": 2}
+    competencies = _job_competencies(record)
+    if competencies:
+        coverage = []
+        for competency in competencies:
+            item = job_coverage.get(competency["requirement_quote"])
+            if item:
+                item = {
+                    **item,
+                    "competency_id": competency.get("id", ""),
+                    "name": competency.get("name", ""),
+                }
+            else:
+                attempted = any(
+                    turn.get("competency_id") == competency.get("id")
+                    or turn.get("requirement_quote") == competency["requirement_quote"]
+                    for turn in rounds
+                )
+                item = {
+                    "competency_id": competency.get("id", ""),
+                    "name": competency.get("name", ""),
+                    "requirement": competency["requirement_quote"],
+                    "status": "无法判断" if attempted else "未覆盖",
+                    "note": "",
+                    "answer_quote": "",
+                    "round": None,
+                }
+            coverage.append(item)
+    else:
+        coverage = list(job_coverage.values())
+    priority = {
+        "未覆盖": 0,
+        "暂未体现": 1,
+        "部分体现": 2,
+        "无法判断": 3,
+    }
     unresolved = [item for item in coverage if item["status"] in priority]
     next_focus = min(
         unresolved,
