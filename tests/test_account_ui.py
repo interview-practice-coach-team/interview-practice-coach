@@ -1,0 +1,113 @@
+"""账号入口与趋势页面的 Streamlit AppTest。"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from streamlit.testing.v1 import AppTest
+
+from core.storage import save_record
+
+
+def click(at: AppTest, label: str):
+    for button in at.button:
+        if button.label == label:
+            button.click().run()
+            return
+    raise AssertionError(f"找不到按钮: {label}; 当前={[b.label for b in at.button]}")
+
+
+def run_with_config(config_text: str) -> AppTest:
+    tmp = tempfile.TemporaryDirectory()
+    path = Path(tmp.name) / "config.ini"
+    path.write_text(config_text, encoding="utf-8")
+    old = os.environ.get("INTERVIEW_COACH_CONFIG")
+    os.environ["INTERVIEW_COACH_CONFIG"] = str(path)
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    at.run()
+    # AppTest 点击按钮会在同一进程内重新执行 app.py，测试期间必须继续指向
+    # 当前临时配置；不能第一次 run 完就恢复环境变量。
+    at._old_config_env = old  # type: ignore[attr-defined]
+    # Keep the temporary directory alive until the test object is discarded.
+    at._config_tmp = tmp  # type: ignore[attr-defined]
+    return at
+
+
+def test_cloud_configuration_shows_account_gate_before_training():
+    at = run_with_config(
+        "[llm]\nprovider=mock\n[app]\ndata_dir=data\n"
+        "[supabase]\nurl=https://example.supabase.co\nanon_key=public-key\n"
+    )
+    assert not at.exception, at.exception
+    titles = " ".join(x.value for x in at.title)
+    assert "登录面试陪练官" in titles, titles
+    labels = [b.label for b in at.button]
+    assert "登录" in labels and "注册" in labels, labels
+    assert not any(t.label == "面试场景" for t in at.selectbox), "未登录不应进入训练表单"
+    print("OK 云端配置先进入账号入口")
+
+
+def test_local_configuration_remains_offline_compatible():
+    at = run_with_config("[llm]\nprovider=mock\n[app]\ndata_dir=data\n")
+    assert not at.exception, at.exception
+    titles = " ".join(x.value for x in at.title)
+    assert "开始一次面试训练" in titles, titles
+    print("OK 未配置 Supabase 时保持本地离线入口")
+
+
+def test_trend_page_reads_saved_records_and_shows_rates():
+    with tempfile.TemporaryDirectory() as tmp:
+        def record(sid, created, rows):
+            return {
+                "session_id": sid,
+                "scene": "学生组织面试",
+                "role": "候选人",
+                "goal": "练表达",
+                "created_at": created,
+                "rounds": [{"components": row} for row in rows],
+            }
+
+        yes = {"present": True, "by": "program", "evidence": []}
+        no = {"present": False, "by": "program", "evidence": []}
+        save_record(record("s1", "2026-12-20 10:00:00", [{
+            "具体经历": yes, "自己的行动": yes, "结果": no, "数字": yes
+        }]), tmp)
+        save_record(record("s2", "2026-12-21 10:00:00", [{
+            "具体经历": no, "自己的行动": yes, "结果": yes, "数字": yes
+        }]), tmp)
+        at = run_with_config(
+            f"[llm]\nprovider=mock\n[app]\ndata_dir={Path(tmp).as_posix()}\n"
+        )
+        click(at, "查看训练趋势")
+        assert not at.exception, at.exception
+        titles = " ".join(x.value for x in at.title)
+        assert "跨次训练趋势" in titles, titles
+        visible = " ".join(x.value for x in at.markdown)
+        assert "训练 2 次" in visible and "具体经历" in visible and "50.0%" in visible, visible
+        assert any("至少完成两次" not in x.value for x in at.info)
+        print("OK 趋势页展示两次训练及成分出现率")
+
+
+def main():
+    old = os.environ.get("INTERVIEW_COACH_CONFIG")
+    try:
+        test_cloud_configuration_shows_account_gate_before_training()
+        test_local_configuration_remains_offline_compatible()
+        test_trend_page_reads_saved_records_and_shows_rates()
+    finally:
+        if old is None:
+            os.environ.pop("INTERVIEW_COACH_CONFIG", None)
+        else:
+            os.environ["INTERVIEW_COACH_CONFIG"] = old
+    print("\nACCOUNT UI TESTS PASSED")
+
+
+if __name__ == "__main__":
+    main()
