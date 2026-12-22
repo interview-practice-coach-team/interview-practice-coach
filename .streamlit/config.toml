@@ -11,3 +11,23 @@ enableXsrfProtection = false
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#245F4E"
+backgroundColor = "#F5F7F2"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#17211C"
+borderColor = "#D9E2DB"
+showWidgetBorder = true
+showSidebarBorder = false
+baseRadius = "0.75rem"
+buttonRadius = "0.75rem"
+baseFontSize = 16
+font = "Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#EDF3EE"
+secondaryBackgroundColor = "#F7FAF7"
+textColor = "#17211C"
+borderColor = "#D5E0D8"

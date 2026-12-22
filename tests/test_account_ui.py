@@ -95,7 +95,7 @@ def test_trend_page_reads_saved_records_and_shows_rates():
         assert "跨次训练趋势" in titles, titles
         visible = " ".join(x.value for x in at.markdown)
         assert "训练 2 次" in visible and "具体经历" in visible and "50.0%" in visible, visible
-        assert any("至少完成两次" not in x.value for x in at.info)
+        assert not any("当前只有一次训练" in x.value for x in at.info)
         print("OK 趋势页展示两次训练及成分出现率")
 
 
