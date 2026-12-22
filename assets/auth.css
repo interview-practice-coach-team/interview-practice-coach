@@ -1,0 +1,193 @@
+:root {
+    --auth-bg: #171a18;
+    --auth-surface: #1f2421;
+    --auth-border: #354039;
+    --auth-text: #f3f7f3;
+    --auth-muted: #a7b2aa;
+    --auth-accent: #c8f56a;
+}
+
+.stApp,
+[data-testid="stAppViewContainer"] {
+    background:
+        radial-gradient(circle at 50% -10%, rgba(200, 245, 106, 0.08), transparent 38%),
+        var(--auth-bg);
+}
+
+[data-testid="stHeader"] {
+    background: transparent;
+    backdrop-filter: none;
+}
+
+[data-testid="stMainBlockContainer"] {
+    max-width: 430px !important;
+    padding-top: min(9vh, 5.5rem) !important;
+}
+
+h1 {
+    margin-bottom: 0.2rem;
+    color: var(--auth-text) !important;
+    text-align: center;
+    font-size: clamp(1.9rem, 4vw, 2.15rem) !important;
+    letter-spacing: -0.01em;
+}
+
+[data-testid="stCaptionContainer"],
+[data-testid="stMarkdownContainer"] p {
+    color: var(--auth-muted);
+}
+
+[data-testid="stCaptionContainer"] {
+    text-align: center;
+}
+
+[data-testid="stForm"] {
+    padding: 0.25rem 0 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+label,
+[data-testid="stWidgetLabel"] p {
+    color: var(--auth-text) !important;
+    font-weight: 600;
+}
+
+[data-testid="stTextInputRootElement"],
+[data-testid="stTextAreaRootElement"] {
+    min-height: 48px;
+    border: 1px solid var(--auth-border);
+    border-radius: 10px;
+    background: var(--auth-surface) !important;
+}
+
+[data-testid="stTextInputRootElement"] input,
+[data-testid="stTextAreaRootElement"] textarea {
+    color: var(--auth-text) !important;
+    -webkit-text-fill-color: var(--auth-text);
+    caret-color: var(--auth-accent);
+}
+
+[data-testid="stTextInputRootElement"]:focus-within,
+[data-testid="stTextAreaRootElement"]:focus-within {
+    border-color: var(--auth-accent);
+    box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.12);
+}
+
+button[data-baseweb="tab"] {
+    color: var(--auth-muted);
+    font-weight: 650;
+}
+
+button[data-baseweb="tab"][aria-selected="true"] {
+    color: var(--auth-accent);
+}
+
+[data-baseweb="tab-highlight"] {
+    background: var(--auth-accent);
+}
+
+[data-testid="stFormSubmitButton"] button {
+    width: 100%;
+    min-height: 48px;
+    border: 1px solid var(--auth-accent);
+    border-radius: 10px;
+    background: var(--auth-accent);
+    color: #111810;
+    font-weight: 750;
+    box-shadow: none;
+}
+
+[data-testid="stFormSubmitButton"] button:hover {
+    background: #d6ff7d;
+    border-color: #d6ff7d;
+    color: #111810;
+}
+
+[data-testid="stAlert"] {
+    border-radius: 10px;
+}
+
+.brand-mark {
+    display: grid;
+    width: 76px;
+    height: 76px;
+    margin: 0 auto 1.25rem;
+    place-items: center;
+    border-radius: 24px;
+    background: var(--auth-accent);
+    color: #111810;
+    font-size: 2rem;
+    font-weight: 850;
+    box-shadow: 0 16px 45px rgba(200, 245, 106, 0.14);
+    transform: rotate(-4deg);
+}
+
+.brand-mark span {
+    transform: rotate(4deg);
+}
+
+/* Auth runs after the shared theme and overrides the legacy light palette. */
+[data-testid="stAppViewContainer"] {
+    background:
+        radial-gradient(circle at 50% -10%, rgba(200, 245, 106, 0.08), transparent 38%),
+        var(--auth-bg) !important;
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] h1 {
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] .stMarkdown,
+[data-testid="stAppViewContainer"] .stText,
+[data-testid="stAppViewContainer"] p,
+[data-testid="stAppViewContainer"] label,
+[data-testid="stAppViewContainer"] [data-testid="stWidgetLabel"] p {
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"],
+[data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"] * {
+    color: var(--auth-muted) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input {
+    background: transparent !important;
+    color: var(--auth-text) !important;
+    -webkit-text-fill-color: var(--auth-text);
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input::placeholder {
+    color: var(--auth-muted) !important;
+    -webkit-text-fill-color: var(--auth-muted);
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button,
+[data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"] {
+    background: var(--auth-accent) !important;
+    border-color: var(--auth-accent) !important;
+    color: #111810 !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button *,
+[data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"] * {
+    color: #111810 !important;
+}
+
+[data-testid="stAppViewContainer"] button[data-baseweb="tab"] {
+    color: var(--auth-muted) !important;
+}
+
+[data-testid="stAppViewContainer"] button[data-baseweb="tab"][aria-selected="true"] {
+    color: var(--auth-accent) !important;
+}
+
+@media (max-width: 560px) {
+    [data-testid="stMainBlockContainer"] {
+        max-width: 100% !important;
+        padding: 2.25rem 1.1rem 3rem !important;
+    }
+}

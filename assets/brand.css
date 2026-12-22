@@ -1,0 +1,316 @@
+:root {
+    --ic-bg: #f5f7f2;
+    --ic-surface: #ffffff;
+    --ic-surface-soft: #edf3ee;
+    --ic-ink: #17211c;
+    --ic-muted: #64736a;
+    --ic-primary: #245f4e;
+    --ic-primary-hover: #194b3d;
+    --ic-accent: #c8f56a;
+    --ic-border: #d9e2db;
+    --ic-shadow: 0 10px 30px rgba(25, 55, 42, 0.07);
+    --ic-radius: 16px;
+}
+
+html,
+body,
+.stApp,
+.stMarkdown,
+.stText,
+.stCaption,
+button,
+input,
+textarea {
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC",
+        "Source Han Sans SC", sans-serif;
+}
+
+.stApp {
+    color: var(--ic-ink);
+}
+
+[data-testid="stHeader"] {
+    background: rgba(245, 247, 242, 0.86);
+    backdrop-filter: blur(10px);
+}
+
+[data-testid="stMainBlockContainer"] {
+    max-width: 960px;
+    padding: 2.75rem 1.5rem 5rem;
+}
+
+h1,
+h2,
+h3 {
+    color: var(--ic-ink);
+    letter-spacing: -0.02em;
+}
+
+h1 {
+    font-size: clamp(2rem, 4vw, 2.8rem);
+    line-height: 1.16;
+    font-weight: 760;
+}
+
+h2 {
+    line-height: 1.25;
+    font-weight: 720;
+}
+
+h3 {
+    line-height: 1.35;
+    font-weight: 700;
+}
+
+p,
+li,
+[data-testid="stMarkdownContainer"] {
+    line-height: 1.72;
+}
+
+[data-testid="stCaptionContainer"] {
+    color: var(--ic-muted);
+    line-height: 1.6;
+}
+
+[data-testid="stSidebar"] {
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.55), transparent 34%),
+        var(--ic-surface-soft);
+}
+
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+    padding-top: 1.5rem;
+}
+
+[data-testid="stSidebar"] h1 {
+    font-size: 1.45rem;
+    letter-spacing: -0.01em;
+}
+
+[data-testid="stForm"] {
+    padding: 1.35rem 1.35rem 1.15rem;
+    border: 1px solid var(--ic-border);
+    border-radius: var(--ic-radius);
+    background: var(--ic-surface);
+    box-shadow: var(--ic-shadow);
+}
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: var(--ic-border);
+    border-radius: var(--ic-radius);
+    background: rgba(255, 255, 255, 0.88);
+}
+
+.stButton > button,
+.stFormSubmitButton > button,
+.stDownloadButton > button {
+    min-height: 44px;
+    padding: 0.62rem 1rem;
+    border-radius: 12px;
+    border-color: var(--ic-border);
+    font-weight: 650;
+    transition:
+        background-color 160ms ease,
+        border-color 160ms ease,
+        color 160ms ease,
+        transform 160ms ease,
+        box-shadow 160ms ease;
+}
+
+.stButton > button:hover,
+.stFormSubmitButton > button:hover,
+.stDownloadButton > button:hover {
+    border-color: #9ab9aa;
+    transform: translateY(-1px);
+}
+
+.stButton > button:active,
+.stFormSubmitButton > button:active,
+.stDownloadButton > button:active {
+    transform: translateY(0);
+}
+
+.stButton > button:focus-visible,
+.stFormSubmitButton > button:focus-visible,
+.stDownloadButton > button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[role="tab"]:focus-visible {
+    outline: 3px solid rgba(36, 95, 78, 0.28);
+    outline-offset: 2px;
+}
+
+[data-testid="stFormSubmitButton"] button[kind="primary"],
+.stButton > button[kind="primary"] {
+    color: #ffffff;
+    background: var(--ic-primary);
+    border-color: var(--ic-primary);
+    box-shadow: 0 7px 18px rgba(36, 95, 78, 0.2);
+}
+
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover,
+.stButton > button[kind="primary"]:hover {
+    background: var(--ic-primary-hover);
+    border-color: var(--ic-primary-hover);
+}
+
+[data-testid="stProgressBar"] > div > div {
+    background: var(--ic-primary);
+}
+
+[data-baseweb="input"],
+[data-baseweb="textarea"] {
+    border-radius: 11px;
+}
+
+mark {
+    padding: 0.06em 0.2em;
+    border-radius: 5px;
+    background: #dff4a9;
+    color: #23331f;
+}
+
+.ic-section-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-bottom: 0.15rem;
+    padding: 0.28rem 0.62rem;
+    border: 1px solid #cfdfd5;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.72);
+    color: var(--ic-primary);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+}
+
+.mode-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin: 0.35rem 0 0.85rem;
+    padding: 0.82rem 0.9rem;
+    border: 1px solid #cddfd3;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.62);
+}
+
+.mode-card span {
+    color: var(--ic-muted);
+    font-size: 0.76rem;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+}
+
+.mode-card strong {
+    color: var(--ic-primary);
+    font-size: 0.9rem;
+    line-height: 1.45;
+}
+
+/* Override the legacy inline palette now that the shared theme owns these tokens. */
+[data-testid="stAppViewContainer"] {
+    background: var(--ic-bg) !important;
+    color: var(--ic-ink) !important;
+}
+
+[data-testid="stAppViewContainer"] .stMarkdown,
+[data-testid="stAppViewContainer"] .stText,
+[data-testid="stAppViewContainer"] label,
+[data-testid="stAppViewContainer"] p,
+[data-testid="stAppViewContainer"] li,
+[data-testid="stAppViewContainer"] h1,
+[data-testid="stAppViewContainer"] h2,
+[data-testid="stAppViewContainer"] h3 {
+    color: var(--ic-ink) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"],
+[data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"] * {
+    color: var(--ic-muted) !important;
+}
+
+[data-testid="stSidebar"] {
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.55), transparent 34%),
+        var(--ic-surface-soft) !important;
+    border-right: 0 !important;
+}
+
+[data-testid="stSidebar"] .stMarkdown,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span {
+    color: var(--ic-ink) !important;
+}
+
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
+    color: var(--ic-muted) !important;
+}
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: rgba(255, 255, 255, 0.9) !important;
+    border-color: var(--ic-border) !important;
+}
+
+mark {
+    background: #dff4a9 !important;
+    color: #23331f !important;
+}
+
+[data-testid="stFormSubmitButton"] button[kind="primary"],
+[data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
+[data-testid="stButton"] button[kind="primary"],
+[data-testid="stBaseButton-primaryFormSubmit"] {
+    background: var(--ic-primary) !important;
+    border-color: var(--ic-primary) !important;
+    color: #ffffff !important;
+}
+
+[data-testid="stFormSubmitButton"] button[kind="primary"] *,
+[data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] *,
+[data-testid="stButton"] button[kind="primary"] *,
+[data-testid="stBaseButton-primaryFormSubmit"] * {
+    color: #ffffff !important;
+}
+
+[data-testid="stProgressBar"] > div {
+    background-color: #dce7df !important;
+}
+
+[data-testid="stProgressBar"] > div > div {
+    background-color: var(--ic-primary) !important;
+}
+
+@media (max-width: 760px) {
+    [data-testid="stMainBlockContainer"] {
+        padding: 1.35rem 1rem 4rem;
+    }
+
+    [data-testid="stForm"] {
+        padding: 1rem;
+        border-radius: 14px;
+    }
+
+    h1 {
+        font-size: 1.9rem;
+    }
+
+    .stButton > button,
+    .stFormSubmitButton > button {
+        min-height: 46px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}

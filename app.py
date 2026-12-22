@@ -262,16 +262,30 @@ if "account_session" not in st.session_state:
 if "auth_notice" not in st.session_state:
     st.session_state.auth_notice = None
 
+AUTH_SCREEN = (
+    CLOUD_ENABLED and st.session_state.get("account_session") is None
+) or (
+    not CLOUD_ENABLED
+    and bool((cfg.get("access_code") or "").strip())
+    and not st.session_state.get("authed")
+)
+
+_brand_css = (ROOT / "assets" / "brand.css").read_text(encoding="utf-8")
+if AUTH_SCREEN:
+    _brand_css += "\n" + (ROOT / "assets" / "auth.css").read_text(encoding="utf-8")
+st.markdown(f"<style>{_brand_css}</style>", unsafe_allow_html=True)
+
 
 def access_gate() -> None:
     """公网/局域网分享时的可选访问码；config.ini 里 access_code 留空则不启用。"""
     code = (cfg.get("access_code") or "").strip()
     if not code or st.session_state.get("authed"):
         return
+    st.markdown('<div class="brand-mark"><span>面</span></div>', unsafe_allow_html=True)
     st.title("面试陪练官")
     st.caption("本次训练通过共享链接访问，请输入访问码。")
     typed = st.text_input("访问码", type="password", key="access_code_input")
-    if st.button("进入"):
+    if st.button("进入", type="primary", use_container_width=True):
         if typed.strip() == code:
             st.session_state.authed = True
             st.rerun()
@@ -284,8 +298,9 @@ def account_gate() -> None:
     """启用 Supabase 后先完成账号认证，未登录不加载任何训练仓库。"""
     if st.session_state.get("account_session") is not None:
         return
+    st.markdown('<div class="brand-mark"><span>面</span></div>', unsafe_allow_html=True)
     st.title("登录面试陪练官")
-    st.caption("登录后，训练记录会保存到你的个人账号，其他用户无法查看。")
+    st.caption("登录后，个人训练记录仅你可见并跨重启保存。")
     if st.session_state.get("auth_notice"):
         st.info(st.session_state.auth_notice)
 
@@ -295,7 +310,7 @@ def account_gate() -> None:
         with st.form("login_form"):
             identifier = st.text_input("用户名", key="login_username")
             password = st.text_input("密码", type="password", key="login_password")
-            submitted = st.form_submit_button("登录")
+            submitted = st.form_submit_button("登录", type="primary", use_container_width=True)
         st.caption("账号为 4—24 位英文字母、数字或下划线，不区分大小写。已有邮箱账号也可直接输入邮箱。")
         if submitted:
             try:
@@ -312,7 +327,7 @@ def account_gate() -> None:
             new_username = st.text_input("用户名（4—24 位字母、数字或下划线）", key="register_username")
             new_password = st.text_input("设置密码（至少 8 位）", type="password", key="register_password")
             confirm_password = st.text_input("确认密码", type="password", key="register_confirm")
-            submitted = st.form_submit_button("注册")
+            submitted = st.form_submit_button("注册", type="primary", use_container_width=True)
         if submitted:
             if new_password != confirm_password:
                 st.error("两次输入的密码不一致")
@@ -599,7 +614,11 @@ def reset():
 
 st.sidebar.title("面试陪练官")
 st.sidebar.caption("一个能追溯反馈依据的 AI 面试训练应用")
-st.sidebar.info(f"当前模式：**{mode_label()}**")
+st.sidebar.markdown(
+    '<div class="mode-card"><span>当前模式</span>'
+    f"<strong>{_html.escape(mode_label())}</strong></div>",
+    unsafe_allow_html=True,
+)
 
 if CLOUD_ENABLED:
     account = st.session_state.get("account_session")
@@ -1371,18 +1390,23 @@ elif st.session_state.stage == "trend":
         if analysis["total_sessions"] < 2:
             st.info("当前只有一次训练。再完成一次后，可以比较每次训练的变化。")
         st.markdown("### 四项表达成分出现率")
-        metric_columns = st.columns(len(trends.COMPONENT_NAMES))
-        for column, name in zip(metric_columns, trends.COMPONENT_NAMES):
-            info = analysis["components"][name]
-            with column:
-                with st.container(border=True):
-                    st.markdown(f"**{name}**")
-                    if info["rate"] is None:
-                        st.caption("暂无可统计的判定数据")
-                    else:
-                        st.markdown(f"### {info['rate']:.1f}%")
-                        st.caption(f"出现 {info['present']} 次 · 缺失 {info['missing']} 次")
-                        st.progress(int(round(info["rate"])))
+        for offset in (0, 2):
+            metric_columns = st.columns(2)
+            for column, name in zip(
+                metric_columns, trends.COMPONENT_NAMES[offset:offset + 2]
+            ):
+                info = analysis["components"][name]
+                with column:
+                    with st.container(border=True):
+                        st.markdown(f"**{name}**")
+                        if info["rate"] is None:
+                            st.caption("暂无可统计的判定数据")
+                        else:
+                            st.markdown(f"### {info['rate']:.1f}%")
+                            st.caption(
+                                f"出现 {info['present']} 次 · 缺失 {info['missing']} 次"
+                            )
+                            st.progress(int(round(info["rate"])))
         if analysis["repeated_missing"]:
             st.markdown("### 反复缺失的表达成分")
             missing_columns = st.columns(min(2, len(analysis["repeated_missing"][:4])))

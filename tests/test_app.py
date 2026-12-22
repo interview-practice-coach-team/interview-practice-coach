@@ -51,12 +51,12 @@ def main():
         click(at, "测试并启用")
         assert not at.exception, f"API 设置异常: {at.exception}"
         assert any(
-            "真实调用 · deepseek-chat" in item.value for item in at.info
+            "真实调用 · deepseek-chat" in item.value for item in at.markdown
         ), "API 测试成功后应切换到真实模型模式"
         click(at, "清除个人 API 密钥")
         assert not at.exception, f"清除 API 设置异常: {at.exception}"
         assert any(
-            "样例模式（离线，无真实 AI）" in item.value for item in at.info
+            "样例模式（离线，无真实 AI）" in item.value for item in at.markdown
         ), "清除个人密钥后应恢复应用默认模式"
     finally:
         OpenAICompatInterviewer.test_connection = original_test_connection
