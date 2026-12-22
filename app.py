@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core import asr, face_tracker, interview, repository, storage, trends, voice
 from core.accounts import AuthError, SupabaseAuth, safe_account_label
+from core.cloud_store import CloudStoreError
 from core.config import load_config
 from core.llm import LLMError, build_interviewer
 from core import scenes
@@ -130,6 +131,9 @@ try:
         cfg,
         session=st.session_state.get("account_session"),
         base_dir=ROOT,
+        on_session_refreshed=lambda refreshed: setattr(
+            st.session_state, "account_session", refreshed
+        ),
     )
 except repository.AccountRequiredError as exc:
     st.error(str(exc))
@@ -297,8 +301,15 @@ with st.sidebar.expander("调用证据（可核验）"):
         st.caption("尚无调用记录")
 
 with st.sidebar.expander("历史记录"):
-    records = record_store.list_records()
-    if not records:
+    history_error = None
+    try:
+        records = record_store.list_records()
+    except CloudStoreError as exc:
+        records = []
+        history_error = str(exc)
+    if history_error:
+        st.error(history_error)
+    elif not records:
         st.caption("暂无历史记录")
     else:
         options = [f"{r['session_id']} · {r['scene']} · {r['rounds']}轮" for r in records[:20]]
@@ -335,6 +346,7 @@ with st.sidebar.expander("历史记录"):
                     st.rerun()
                 except LLMError as exc:
                     st.session_state.error = f"继续训练失败：{exc}"
+                    st.rerun()
             else:
                 st.session_state.error = f"读取失败：{status}"
 
@@ -447,6 +459,7 @@ def render_job_competency_map(items: list[dict]):
 def render_summary(rec: dict):
     summary = interview.build_summary(rec)
     st.markdown("### 本次训练总结")
+    st.caption("总结按每轮首次回答统计；重答用于单题前后对比，避免重复计数。")
     if summary["top_missing"]:
         st.markdown("**反复缺失的成分**：" + "、".join(f"{n}（{c} 次）" for n, c in summary["top_missing"]))
     if summary["job_coverage"]:
@@ -858,20 +871,20 @@ elif st.session_state.stage in ("answering", "feedback"):
 
 elif st.session_state.stage == "trend":
     st.title("跨次训练趋势")
-    st.caption("只比较表达成分的出现与缺失，不生成综合分数。")
-    summaries = record_store.list_records()
-    loaded_records = []
-    read_failures = 0
-    for item in summaries:
-        loaded, status = record_store.load_record(item["path"])
-        if loaded is not None:
-            loaded_records.append(loaded)
-        else:
-            read_failures += 1
+    st.caption(
+        "只比较表达成分的出现与缺失，不生成综合分数；"
+        "按每轮首次回答统计，重答用于单题前后对比，避免重复计数。"
+    )
+    trend_error = None
+    try:
+        loaded_records = record_store.list_full_records(limit=10)
+    except CloudStoreError as exc:
+        loaded_records = []
+        trend_error = str(exc)
     analysis = trends.build_training_trend(loaded_records, max_sessions=10)
-    if read_failures:
-        st.warning(f"有 {read_failures} 条历史记录暂时无法读取，本次趋势仅统计成功读取的记录。")
-    if analysis["total_sessions"] == 0:
+    if trend_error:
+        st.error(f"训练趋势读取失败：{trend_error}")
+    elif analysis["total_sessions"] == 0:
         st.info("还没有可统计的训练记录。完成并保存一次训练后，这里会开始整理变化。")
     else:
         st.markdown(
@@ -924,7 +937,10 @@ elif st.session_state.stage == "trend":
 elif st.session_state.stage == "done":
     rec = st.session_state.record
     st.title("本次训练已保存")
-    st.success(f"记录已落盘：{rec['session_id']}.json")
+    if CLOUD_ENABLED:
+        st.success(f"云端记录已保存并通过读回校验：{rec['session_id']}")
+    else:
+        st.success(f"记录已落盘：{rec['session_id']}.json")
     st.markdown(f"场景：{rec['scene']} · 轮次：{len(rec['rounds'])} · 模式：{mode_label()}")
     render_summary(rec)
     st.markdown("### 每轮成分一览")
@@ -979,10 +995,20 @@ elif st.session_state.stage == "review":
         if st.button("继续此训练"):
             try:
                 with st.spinner("正在准备下一题…"):
+                    if (
+                        rec.get("job_description")
+                        and not rec.get("job_competencies")
+                        and interviewer.provider != "mock"
+                    ):
+                        interview.extract_job_competencies(interviewer, rec)
                     st.session_state.current_question = interview.generate_next_question(interviewer, rec)
                 st.session_state.stage = "answering"
                 st.session_state.success_msg = "已继续训练，下一题已准备好"
                 st.session_state.error = None
+                for _k in ("voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
+                    st.session_state[_k] = None
+                clear_face_reference()
                 st.rerun()
             except LLMError as exc:
                 st.session_state.error = f"继续训练失败：{exc}"
+                st.rerun()
