@@ -16,8 +16,21 @@ sys.path.insert(0, str(ROOT))
 from core import interview, storage
 from core import scenes
 from core.components import component_summary
-from core.llm import BaseInterviewer, MockInterviewer, OpenAICompatInterviewer, extract_json
-from core.verification import detect_vague_feedback, normalize_for_match, verify_quote
+from core.llm import (
+    BaseInterviewer,
+    LLMError,
+    MockInterviewer,
+    OpenAICompatInterviewer,
+    extract_json,
+)
+from core.verification import (
+    answer_is_too_short,
+    answer_signal_count,
+    detect_vague_feedback,
+    normalize_for_match,
+    quote_context_is_present,
+    verify_quote,
+)
 
 
 def check(name: str, cond: bool, detail: str = ""):
@@ -40,6 +53,11 @@ def test_verification():
     ok, reason = verify_quote("我根本没说过这句", "我说的是别的", min_len=4)
     check("不存在的引用被拒", not ok and reason == "not_found", reason)
     check("归一后去空白", normalize_for_match("我 做 了") == normalize_for_match("我做了"))
+    check("极短回答被识别为证据不足", answer_is_too_short("是啥"))
+    check("有情境的回答不按短答拦截", not answer_is_too_short("我负责组织上学期的新生迎新活动"))
+    check("有效字符统计不含标点", answer_signal_count("是啥？！") == 2)
+    check("评语必须复用引用中的具体原文", quote_context_is_present("我负责组织迎新活动", "针对我负责组织迎新活动，补充结果"))
+    check("空泛评语不因引用存在而通过", not quote_context_is_present("我负责组织迎新活动", "你提到了自己负责的具体经历"))
 
 
 def test_vague():
@@ -63,6 +81,29 @@ def test_json_extraction():
         check("无 JSON 抛错", True)
 
 
+def test_api_connection_check():
+    print("== API 连接测试 ==")
+    interviewer = OpenAICompatInterviewer(
+        "https://example.invalid/v1", "test-key", "test-model"
+    )
+    captured = {}
+    interviewer._chat_json = lambda system, user: captured.update(
+        system=system, user=user
+    ) or {"connected": True}
+    interviewer.test_connection()
+    check("连接测试发送最小 JSON 请求", "connected" in captured["system"] and "Connection test" in captured["user"])
+
+    def fail_connection(system, user):
+        raise LLMError("HTTP 401")
+
+    interviewer._chat_json = fail_connection
+    try:
+        interviewer.test_connection()
+        check("连接失败明确上抛", False)
+    except LLMError as exc:
+        check("连接失败明确上抛", str(exc) == "HTTP 401")
+
+
 def test_feedback_prompt_contract():
     print("== 定性反馈提示词 ==")
     captured = {}
@@ -72,7 +113,8 @@ def test_feedback_prompt_contract():
         "学生组织面试", "为什么想加入我们？", "我喜欢这个部门。"
     )
     prompt = captured["system"]
-    check("提示词要求优点和改进点", "至少各有一条" in prompt)
+    check("提示词不强制生成优点", "不强制给优点" in prompt)
+    check("提示词要求评语回应引用细节", "评语的 text 必须点明 quote 中的具体内容" in prompt)
     check("提示词禁止分数和排名", "不生成分数、星级、排名" in prompt)
     interviewer.generate_feedback(
         "学生组织面试",
@@ -388,6 +430,79 @@ def test_job_evidence_chain():
     check("未完全体现的要求成为下一步重点", summary["next_focus"]["requirement"] == "熟悉 Redis 缓存")
 
 
+def test_short_answers_are_judged_by_interviewer():
+    print("== 短答案由面试官判断 ==")
+
+    class CountingInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def __init__(self):
+            self.answers = []
+
+        def generate_feedback(self, scene, question, answer, extra_instruction=""):
+            self.answers.append(answer)
+            if answer == "是":
+                return {
+                    "answer_sufficiency": {
+                        "status": "足以评价",
+                        "note": "这是一个明确的是非题回答。",
+                    },
+                    "comments": {
+                        "切题": {
+                            "kind": "strength",
+                            "text": "你明确回答“是”，直接回应了问题。",
+                            "quote": "是",
+                        },
+                        "理由": {
+                            "kind": "improvement",
+                            "text": "仅凭“是”还看不到具体理由。",
+                            "quote": "是",
+                        },
+                        "表达": {
+                            "kind": "improvement",
+                            "text": "“是”之外可补充判断依据。",
+                            "quote": "是",
+                        },
+                    },
+                    "experience": False,
+                    "suggestion": "补充支持这个判断的依据。",
+                }
+            return {
+                "answer_sufficiency": {
+                    "status": "证据不足",
+                    "note": "这段回答没有提供与经历相关的可核验信息。",
+                },
+                "comments": {},
+                "experience": False,
+                "suggestion": "补充一件真实经历的背景和你本人采取的行动。",
+            }
+
+    interviewer = CountingInterviewer()
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练习岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+    )
+    turn = interview.generate_feedback(
+        interviewer,
+        record,
+        "请介绍一次相关经历",
+        "是啥",
+    )
+    check("短答案提交给面试官判断", interviewer.answers == ["是啥"])
+    check("模型判断证据不足时不输出能力评语", not turn["feedback"]["comments"])
+    check("证据不足判断和说明被保留", turn["answer_sufficient"] is False and "可核验信息" in turn["feedback"]["answer_sufficiency"]["note"])
+    check("针对本题的补充建议被保留", "真实经历" in turn["feedback"]["suggestion"])
+    check("回答充分性写入调用日志", record["call_log"][-1]["output_summary"]["answer_sufficiency"]["status"] == "证据不足")
+
+    record["rounds"].append(turn)
+    reanswer = interview.add_reanswer(record, 0, "是", interviewer)
+    check("模型可判断很短的直接回答足够", reanswer["answer_sufficient"] is True)
+    check("短答引用按原文通过核验", reanswer["checks"]["切题_quote_ok"] and reanswer["checks"]["切题_quote_context_ok"])
+    check("重答也提交给面试官", interviewer.answers == ["是啥", "是"])
+
+
 def test_scenes():
     print("== 场景配置 ==")
     check("至少三个场景", len(scenes.list_scenes()) >= 3, str(scenes.list_scenes()))
@@ -568,6 +683,35 @@ def test_followup_quote_is_enforced_with_retry_and_safe_fallback():
     check("安全追问引用确实来自上一轮", safe["followup_quote"] in record["rounds"][0]["answer"], safe["followup_quote"])
 
 
+def test_repeated_questions_use_targeted_fallback():
+    print("== 重复问题转为定向追问 ==")
+
+    class RepeatingQuestionInterviewer(MockInterviewer):
+        def __init__(self):
+            self.question_calls = 0
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            self.question_calls += 1
+            return {
+                "question": "请说下当时怎么做？",
+                "followup_quote": history[-1]["answer"][:12],
+                "requirement_quote": "",
+            }
+
+    record = interview.new_session("学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""})
+    record["rounds"] = [{
+        "question": "请说下当时怎么做？",
+        "answer": "我负责组织迎新活动，最终有80人参加。",
+        "feedback": {},
+    }]
+    interviewer = RepeatingQuestionInterviewer()
+    result = interview.generate_next_question(interviewer, record)
+    check("重复题触发一次模型重试", interviewer.question_calls == 2)
+    check("连续重复后改用程序追问", result["fallback_used"] is True)
+    check("兜底题与历史题不同", result["question"] != record["rounds"][0]["question"])
+    check("兜底题围绕上一轮具体经历", "你刚才提到" in result["question"])
+
+
 class JointRequirementFollowupInterviewer(BaseInterviewer):
     provider = "openai_compat"
 
@@ -738,8 +882,10 @@ def main():
         test_verification()
         test_vague()
         test_json_extraction()
+        test_api_connection_check()
         test_feedback_prompt_contract()
         test_job_specific_interview_context()
+        test_short_answers_are_judged_by_interviewer()
         test_job_competency_map()
         test_job_evidence_chain()
         test_scenes()
@@ -749,6 +895,7 @@ def main():
         test_full_mock_loop(tmpdir)
         test_retry_on_bad_quote()
         test_followup_quote_is_enforced_with_retry_and_safe_fallback()
+        test_repeated_questions_use_targeted_fallback()
         test_requirement_and_followup_failures_share_one_retry()
         test_retry_on_missing_feedback_kind()
         test_reanswer_and_summary()

@@ -129,6 +129,62 @@ button[data-baseweb="tab"][aria-selected="true"] {
     transform: rotate(4deg);
 }
 
+/* Auth runs after the shared theme and overrides the legacy light palette. */
+[data-testid="stAppViewContainer"] {
+    background:
+        radial-gradient(circle at 50% -10%, rgba(200, 245, 106, 0.08), transparent 38%),
+        var(--auth-bg) !important;
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] h1 {
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] .stMarkdown,
+[data-testid="stAppViewContainer"] .stText,
+[data-testid="stAppViewContainer"] p,
+[data-testid="stAppViewContainer"] label,
+[data-testid="stAppViewContainer"] [data-testid="stWidgetLabel"] p {
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"],
+[data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"] * {
+    color: var(--auth-muted) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input {
+    background: transparent !important;
+    color: var(--auth-text) !important;
+    -webkit-text-fill-color: var(--auth-text);
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input::placeholder {
+    color: var(--auth-muted) !important;
+    -webkit-text-fill-color: var(--auth-muted);
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button,
+[data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"] {
+    background: var(--auth-accent) !important;
+    border-color: var(--auth-accent) !important;
+    color: #111810 !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button *,
+[data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"] * {
+    color: #111810 !important;
+}
+
+[data-testid="stAppViewContainer"] button[data-baseweb="tab"] {
+    color: var(--auth-muted) !important;
+}
+
+[data-testid="stAppViewContainer"] button[data-baseweb="tab"][aria-selected="true"] {
+    color: var(--auth-accent) !important;
+}
+
 @media (max-width: 560px) {
     [data-testid="stMainBlockContainer"] {
         max-width: 100% !important;
