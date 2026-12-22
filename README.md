@@ -109,6 +109,18 @@ powershell -ExecutionPolicy Bypass -File .\启动-公网隧道.ps1
 - 样例模式（mock）：不联网、确定性、可复现，用于演示流程与自测；界面明确标注"样例模式"。
 - 真实调用：走 OpenAI 兼容的 `/chat/completions`，仅用 `requests`，无额外 SDK；每次调用记入调用证据，失败自动重试一次，再失败明确提示且不丢进度。
 
+## 真实模型质量评测（开发者可选）
+
+`evals/model_accuracy/` 使用 Promptfoo 调用应用本身的反馈与核验流程，检查回答引用是否可追溯、岗位要求引用是否一致，以及没有相关经历时模型是否能避免误判为已具备能力。评测输入是合成样例，不要替换成真实用户记录。
+
+本评测不是 Streamlit 运行依赖，不会在公网应用里执行，也不会自动消耗模型额度。安装 Node.js 后，在本地准备好未提交的 `config.ini`（`provider = openai_compat`），再运行：
+
+```powershell
+npx --yes promptfoo@latest eval -c evals/model_accuracy/promptfooconfig.yaml
+```
+
+此命令会调用真实模型并产生 API 费用；无真实模型配置时，评测会明确失败，不会静默退回 mock。离线逻辑测试仍使用 `python tests/test_core.py` 和 `python tests/test_app.py`。
+
 ## 账号、云端保存与跨次趋势
 
 - 配置 `[supabase]` 后，应用显示“用户名＋密码”注册/登录；用户名由程序映射为内部虚拟邮箱交给 Supabase Auth，用户不需要提供真实邮箱。训练记录保存到 PostgreSQL，不再依赖 Streamlit 临时文件系统。

@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+description: Interview feedback evidence and abstention checks
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - file://provider.py
+
+defaultTest:
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        (() => {
+          const result = JSON.parse(output);
+          const answer = context.vars.answer;
+          const comments = result.feedback?.comments ?? {};
+          const checks = result.checks ?? {};
+          const keys = ["切题", "理由", "表达"];
+          return (
+            result.issues?.length === 0 &&
+            keys.every((key) => {
+              const comment = comments[key];
+              return (
+                comment &&
+                typeof comment.quote === "string" &&
+                comment.quote.length > 0 &&
+                answer.includes(comment.quote)
+              );
+            }) &&
+            Object.values(checks).every((value) => value === true)
+          );
+        })()
+
+tests:
+  - file://tests/feedback.yaml
