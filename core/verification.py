@@ -43,6 +43,30 @@ def verify_quote(quote: str, answer: str, min_len: int = 4) -> tuple[bool, str]:
     return False, "not_found"
 
 
+def answer_signal_count(text: str) -> int:
+    """Count readable Chinese/Latin letters and digits, excluding punctuation."""
+    normalized = _to_halfwidth(text or "")
+    return len(re.findall(r"[A-Za-z0-9\u3400-\u9fff]", normalized))
+
+
+def answer_is_too_short(text: str, minimum: int = 12) -> bool:
+    """Short answers do not contain enough evidence for personalized evaluation."""
+    return answer_signal_count(text) < minimum
+
+
+def quote_context_is_present(quote: str, text: str, min_len: int = 4) -> bool:
+    """Require feedback text to repeat a concrete phrase from its cited quote."""
+    q = normalize_for_match(quote or "")
+    t = normalize_for_match(text or "")
+    if len(q) < min_len or len(t) < min_len:
+        return False
+    text_ngrams = {t[index:index + min_len] for index in range(len(t) - min_len + 1)}
+    return any(
+        q[index:index + min_len] in text_ngrams
+        for index in range(len(q) - min_len + 1)
+    )
+
+
 # 空泛表扬词：只有这些词、没有具体解释时，判为空泛。
 VAGUE_WORDS = (
     "很好",
