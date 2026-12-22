@@ -121,11 +121,11 @@ class SupabaseAuth:
             if response.status_code == 401 and ("expired" in lowered or "过期" in message):
                 raise AuthError("登录已过期，请重新登录")
             if response.status_code == 400 and ("invalid login" in lowered or "credentials" in lowered):
-                raise AuthError("邮箱或密码不正确")
+                raise AuthError("用户名/邮箱或密码不正确")
             if response.status_code in (401, 403):
                 raise AuthError("登录已过期或凭证无效，请重新登录")
             if response.status_code == 422 and ("registered" in lowered or "已注册" in message):
-                raise AuthError("该邮箱已经注册，请直接登录")
+                raise AuthError("该账号已经注册，请直接登录")
             if response.status_code == 429:
                 raise AuthError("操作过于频繁，请稍后再试")
             raise AuthError("账号服务暂时不可用，请稍后重试")
