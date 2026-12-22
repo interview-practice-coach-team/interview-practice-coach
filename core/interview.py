@@ -13,7 +13,7 @@ from typing import Any
 
 from .components import component_summary
 from .llm import BaseInterviewer
-from .verification import detect_vague_feedback, verify_quote
+from .verification import detect_vague_feedback, normalize_for_match, verify_quote
 
 COMMENT_KEYS = ("切题", "理由", "表达")
 FEEDBACK_KINDS = {"strength", "improvement"}
@@ -158,11 +158,8 @@ def extract_job_competencies(
             if not isinstance(name, str) or not name.strip() or len(name.strip()) > 60:
                 payload_issues.append("能力点名称缺失或过长")
                 continue
-            if (
-                not isinstance(quote, str)
-                or len(quote.strip()) < 4
-                or quote.strip() not in description
-            ):
+            quote_ok = isinstance(quote, str) and verify_quote(quote, description)[0]
+            if not quote_ok:
                 payload_issues.append("能力点要求引用未在招聘描述中找到")
                 continue
             quote = quote.strip()
@@ -467,27 +464,22 @@ def _check_feedback(
         )
         if not checks["job_alignment_status_valid"]:
             issues.append("岗位要求匹配判断缺失或无效")
-        checks["job_requirement_quote_ok"] = (
-            isinstance(requirement_quote, str)
-            and len(requirement_quote.strip()) >= 4
-            and requirement_quote.strip() in job_description
-        )
+        checks["job_requirement_quote_ok"] = verify_quote(
+            requirement_quote, job_description
+        )[0]
         if not checks["job_requirement_quote_ok"]:
             issues.append("岗位要求引用未在招聘描述中找到")
         if question_requirement_quote:
             checks["job_requirement_matches_question"] = (
-                requirement_quote.strip() == question_requirement_quote.strip()
+                normalize_for_match(requirement_quote)
+                == normalize_for_match(question_requirement_quote)
                 if isinstance(requirement_quote, str)
                 else False
             )
             if not checks["job_requirement_matches_question"]:
                 issues.append("岗位反馈依据与本题考察要求不一致")
         if isinstance(status, str) and status in {"有相关证据", "部分体现"}:
-            checks["job_answer_quote_ok"] = (
-                isinstance(answer_quote, str)
-                and len(answer_quote.strip()) >= 4
-                and answer_quote.strip() in answer
-            )
+            checks["job_answer_quote_ok"] = verify_quote(answer_quote, answer)[0]
             if not checks["job_answer_quote_ok"]:
                 issues.append("岗位匹配判断引用未在回答中找到")
         elif isinstance(status, str) and status in {"暂未体现", "无法判断"}:
@@ -501,10 +493,10 @@ def _check_feedback(
 
 
 def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
-    """生成下一问，并强制核验追问是否引用上一轮原话。
+    """生成下一问，并联合核验岗位依据与上一轮追问引用。
 
-    模型输出无效时先针对核验原因重试一次；连续失败后，由程序把上一轮原话
-    放进安全追问模板，避免未核验的问题继续进入训练。
+    两类错误共用一次带原因的模型重试；追问引用仍失败时，由程序直接用
+    上一轮原话生成安全追问，避免不可核验内容继续进入训练。
     """
     history = [
         _question_history_item(t)
@@ -517,114 +509,101 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         and getattr(interviewer, "provider", "") != "mock"
     )
     competencies = context["job_competencies"]
-    competency_quotes = {
-        item["requirement_quote"]: item for item in competencies
+    competency_by_quote = {
+        normalize_for_match(item["requirement_quote"]): item
+        for item in competencies
+        if isinstance(item.get("requirement_quote"), str)
     }
+    last_answer = str(history[-1]["answer"]) if history else ""
+
+    def evaluate(candidate: dict) -> dict[str, Any]:
+        candidate = candidate if isinstance(candidate, dict) else {}
+        requirement = candidate.get("requirement_quote", "")
+        requirement = requirement.strip() if isinstance(requirement, str) else ""
+        follow = candidate.get("followup_quote", "")
+        follow = str(follow or "")
+        messages: list[str] = []
+        req_ok = None
+        competency = None
+        if has_job_description and competency_by_quote:
+            competency = competency_by_quote.get(normalize_for_match(requirement))
+            req_ok = competency is not None
+            if competency is not None:
+                requirement = competency["requirement_quote"]
+            else:
+                messages.append("题目没有选择能力地图中的已核验要求")
+        elif has_job_description and requirement:
+            req_ok = verify_quote(requirement, context["job_description"])[0]
+            if not req_ok:
+                messages.append("岗位要求引用未在招聘描述中找到")
+        follow_ok = None
+        follow_reason = ""
+        if history:
+            follow_ok, follow_reason = verify_quote(follow, last_answer)
+            if not follow_ok:
+                messages.append(f"追问引用未通过核验（{follow_reason}）")
+        return {
+            "question": str(candidate.get("question", "") or ""),
+            "followup_quote": follow,
+            "requirement_quote": requirement,
+            "requirement_quote_ok": req_ok,
+            "competency": competency,
+            "followup_quote_ok": follow_ok,
+            "followup_quote_reason": follow_reason,
+            "issues": messages,
+        }
+
     result = interviewer.generate_next_question(
         record.get("scene", ""), history, context
     )
-    requirement_quote = result.get("requirement_quote", "")
-    if not isinstance(requirement_quote, str):
-        requirement_quote = ""
-    issues = []
-    requirement_quote_ok = None
-    if has_job_description and competencies:
-        requirement_quote = requirement_quote.strip()
-        requirement_quote_ok = requirement_quote in competency_quotes
-        if not requirement_quote_ok:
-            issues.append("题目没有选择能力地图中的已核验要求")
-            correction = (
-                "上次问题没有绑定能力地图中的岗位要求。请从给定能力地图选择一项，"
-                "将 requirement_quote 原样返回为该能力点的 requirement_quote；不得改写或编造。"
+    evaluated = evaluate(result)
+    retries = 0
+    if evaluated["issues"]:
+        corrections = []
+        if any("能力地图" in text or "岗位要求引用" in text for text in evaluated["issues"]):
+            corrections.append(
+                "requirement_quote 必须是能力地图或招聘描述中的已核验要求原文，不得改写或编造"
             )
-            result = interviewer.generate_next_question(
-                record.get("scene", ""), history, context, correction
+        if any("追问引用" in text for text in evaluated["issues"]):
+            corrections.append(
+                "followup_quote 必须逐字出现在上一轮用户回答中，且是足以承接上文的连续原话"
             )
-            requirement_quote = result.get("requirement_quote", "")
-            if not isinstance(requirement_quote, str):
-                requirement_quote = ""
-            requirement_quote = requirement_quote.strip()
-            requirement_quote_ok = requirement_quote in competency_quotes
-            issues = [] if requirement_quote_ok is not False else issues
-    elif has_job_description and requirement_quote:
-        requirement_quote_ok = (
-            len(requirement_quote.strip()) >= 4
-            and requirement_quote.strip() in context["job_description"]
+        retry_result = interviewer.generate_next_question(
+            record.get("scene", ""),
+            history,
+            context,
+            "上次问题未通过程序核验：" + "；".join(corrections) + "。请一次修正全部问题。",
         )
-        if not requirement_quote_ok:
-            issues.append("岗位要求引用未在招聘描述中找到")
-            correction = (
-                "上次问题没有通过岗位依据核验：requirement_quote 必须是招聘描述中的连续原文；"
-                "重新生成问题并修正引用，不得编造岗位要求。"
-            )
-            result = interviewer.generate_next_question(
-                record.get("scene", ""), history, context, correction
-            )
-            requirement_quote = result.get("requirement_quote", "")
-            if not isinstance(requirement_quote, str):
-                requirement_quote = ""
-            requirement_quote_ok = (
-                len(requirement_quote.strip()) >= 4
-                and requirement_quote.strip() in context["job_description"]
-            ) if requirement_quote else None
-            issues = [] if requirement_quote_ok is not False else issues
-    q = str(result.get("question", "") or "")
-    follow = str(result.get("followup_quote", "") or "")
-    followup_retries = 0
+        retries = 1
+        evaluated = evaluate(retry_result)
+
+    issues = list(evaluated["issues"])
+    q = evaluated["question"]
+    follow = evaluated["followup_quote"]
+    requirement_quote = evaluated["requirement_quote"]
+    requirement_quote_ok = evaluated["requirement_quote_ok"]
+    competency = evaluated["competency"]
     fallback_used = False
-
-    if history:
-        last_answer = str(history[-1]["answer"])
-        initial_ok, _ = verify_quote(follow, last_answer)
-        if not initial_ok:
-            followup_retries = 1
-            correction = (
-                "上次追问的 followup_quote 未通过程序核验：必须完整出现在上一轮"
-                "用户回答中，且是足以承接上文的连续原话。请重新生成问题并修正引用。"
+    fallback_reason = ""
+    if history and not evaluated["followup_quote_ok"]:
+        safe_quote = last_answer.strip()[:80].strip()
+        safe_ok, _ = verify_quote(safe_quote, last_answer, min_len=1)
+        if safe_ok:
+            q = (
+                f"你刚才提到“{safe_quote}”。请围绕这句话继续具体说明："
+                "你当时做了什么、为什么这样做，以及最后的结果是什么？"
             )
-            retried = interviewer.generate_next_question(
-                record.get("scene", ""), history, context, correction
-            )
-            q2 = str(retried.get("question", "") or "")
-            follow2 = str(retried.get("followup_quote", "") or "")
-            retry_ok, _ = verify_quote(follow2, last_answer)
-            if retry_ok:
-                q, follow = q2, follow2
-                if has_job_description and competencies:
-                    req2 = str(retried.get("requirement_quote", "") or "").strip()
-                    req2_ok = req2 in competency_quotes
-                    requirement_quote = req2 if req2_ok else ""
-                    requirement_quote_ok = True if req2_ok else None
-                elif has_job_description:
-                    req2 = retried.get("requirement_quote", "")
-                    req2 = req2 if isinstance(req2, str) else ""
-                    req2_ok = bool(
-                        req2
-                        and len(req2.strip()) >= 4
-                        and req2.strip() in context["job_description"]
-                    )
-                    requirement_quote = req2 if req2_ok else ""
-                    requirement_quote_ok = True if req2_ok else None
-                else:
-                    requirement_quote = ""
-            else:
-                # 不把未核验的模型原话硬塞回问题；程序从上一轮回答中选取原句。
-                safe_quote = last_answer.strip()[:80].strip()
-                safe_ok, _ = verify_quote(safe_quote, last_answer, min_len=1)
-                if safe_ok:
-                    q = (
-                        f"你刚才提到“{safe_quote}”。请围绕这句话继续具体说明："
-                        "你当时做了什么、为什么这样做，以及最后的结果是什么？"
-                    )
-                    follow = safe_quote
-                    fallback_used = True
-                    requirement_quote = ""
-                    requirement_quote_ok = None
-                else:
-                    q = "请先补充上一题的具体经历，再继续回答：你当时做了什么，最后结果是什么？"
-                    follow = ""
-
-    competency = competency_quotes.get(requirement_quote.strip())
+            follow = safe_quote
+            fallback_used = True
+            fallback_reason = "模型追问引用连续未通过核验，程序改用上一轮已核验原话"
+            requirement_quote = ""
+            requirement_quote_ok = None
+            competency = None
+            issues = []
+        else:
+            q = "请先补充上一题的具体经历，再继续回答：你当时做了什么，最后结果是什么？"
+            follow = ""
+            fallback_reason = "上一轮回答过短或为空，无法摘录安全原话"
 
     check: dict[str, Any] = {
         "followup_quote": follow,
@@ -647,9 +626,14 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             {
                 "round": len(history) + 1,
                 "job_title": context["job_title"],
-                "retries": followup_retries,
+                "retries": retries,
             },
-            {**check, "fallback_used": fallback_used, "issues": issues},
+            {
+                **check,
+                "fallback_used": fallback_used,
+                "fallback_reason": fallback_reason,
+                "issues": issues,
+            },
         )
     )
     return {

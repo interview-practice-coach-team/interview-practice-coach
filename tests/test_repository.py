@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core.accounts import AuthSession
+from core.cloud_store import CloudStoreError
 from core.config import load_config
 from core.repository import (
     AccountRequiredError,
@@ -93,12 +94,89 @@ def test_supabase_ini_configuration_is_loaded_as_strings():
         check("读取 Supabase anon key", cfg["supabase_anon_key"] == "public-key")
 
 
+class FakeResponse:
+    def __init__(self, status_code, payload=None, text=""):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text
+
+    def json(self):
+        return self._payload
+
+
+class FakeHttp:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+class FakeAuth:
+    def __init__(self, new_session):
+        self.new_session = new_session
+        self.refresh_tokens = []
+
+    def refresh(self, token):
+        self.refresh_tokens.append(token)
+        return self.new_session
+
+
+def test_expired_cloud_token_refreshes_once_and_retries_with_new_jwt():
+    old = AuthSession("old-access", "old-refresh", "user-a", "a@example.com")
+    new = AuthSession("new-access", "new-refresh", "user-a", "a@example.com")
+    record = {"session_id": "s1", "scene": "A", "created_at": "2026-12-21", "rounds": []}
+    http = FakeHttp([
+        FakeResponse(401, {"message": "JWT expired"}, "expired"),
+        FakeResponse(200, [{"record": record}], "ok"),
+    ])
+    auth = FakeAuth(new)
+    callbacks = []
+    cfg = {
+        "data_dir": "data",
+        "supabase_url": "https://project.supabase.co",
+        "supabase_anon_key": "anon",
+    }
+    store = build_record_store(
+        cfg,
+        session=old,
+        http=http,
+        auth=auth,
+        on_session_refreshed=callbacks.append,
+    )
+    records = store.list_records()
+    check("过期令牌自动刷新并重试成功", len(records) == 1 and records[0]["session_id"] == "s1")
+    check("刷新使用 refresh token", auth.refresh_tokens == ["old-refresh"], str(auth.refresh_tokens))
+    check("重试请求改用新 access token", http.calls[1][2]["headers"]["Authorization"] == "Bearer new-access", str(http.calls[1][2]["headers"]))
+    check("刷新后的会话回传界面", callbacks == [new] and store.session == new, str(callbacks))
+
+
+def test_cloud_list_error_is_not_silently_converted_to_empty():
+    session = AuthSession("expired", "", "user-a", "a@example.com")
+    http = FakeHttp([FakeResponse(401, {"message": "expired"}, "expired")])
+    cfg = {"data_dir": "data", "supabase_url": "https://project.supabase.co", "supabase_anon_key": "anon"}
+    store = build_record_store(cfg, session=session, http=http)
+    try:
+        store.list_records()
+    except CloudStoreError as exc:
+        check("无法刷新时把登录错误交给界面", exc.status_code == 401 and "登录已过期" in str(exc), str(exc))
+    else:
+        raise AssertionError("没有 refresh token 时不能伪装成空历史")
+
+
 def main():
     test_unconfigured_uses_local_store_and_round_trip()
     test_relative_local_data_dir_is_anchored_to_application_root()
     test_cloud_config_requires_login_and_never_falls_back_to_shared_local_data()
     test_authenticated_cloud_store_uses_current_user()
     test_supabase_ini_configuration_is_loaded_as_strings()
+    test_expired_cloud_token_refreshes_once_and_retries_with_new_jwt()
+    test_cloud_list_error_is_not_silently_converted_to_empty()
     print("\nREPOSITORY TESTS PASSED")
 
 

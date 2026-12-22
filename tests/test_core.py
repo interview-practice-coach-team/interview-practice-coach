@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from core import interview, storage
 from core import scenes
 from core.components import component_summary
-from core.llm import MockInterviewer, OpenAICompatInterviewer, extract_json
+from core.llm import BaseInterviewer, MockInterviewer, OpenAICompatInterviewer, extract_json
 from core.verification import detect_vague_feedback, normalize_for_match, verify_quote
 
 
@@ -170,6 +170,25 @@ def test_job_specific_interview_context():
         job_description=description,
     )
     check("不在 JD 中的要求引用被拒", not checks["job_requirement_quote_ok"] and bool(issues))
+
+    spaced_description = "任职要求：熟悉　Redis 缓存，\n并了解 MySQL。"
+    spaced_answer = "我使用　Redis 缓存热点数据，降低了数据库读取压力。"
+    feedback["job_alignment"] = {
+        "status": "有相关证据",
+        "requirement_quote": "熟悉 Redis缓存",
+        "answer_quote": "我使用Redis缓存热点数据",
+        "note": "引用只存在空格或全半角差异。",
+    }
+    checks, issues = interview._check_feedback(
+        feedback,
+        spaced_answer,
+        job_description=spaced_description,
+    )
+    check(
+        "JD 与回答引用允许空白和全半角归一",
+        checks["job_requirement_quote_ok"] and checks["job_answer_quote_ok"],
+        str(issues),
+    )
 
 
 def test_job_competency_map():
@@ -549,6 +568,74 @@ def test_followup_quote_is_enforced_with_retry_and_safe_fallback():
     check("安全追问引用确实来自上一轮", safe["followup_quote"] in record["rounds"][0]["answer"], safe["followup_quote"])
 
 
+class JointRequirementFollowupInterviewer(BaseInterviewer):
+    provider = "openai_compat"
+
+    def __init__(self):
+        self.calls = []
+
+    def generate_feedback(self, *args, **kwargs):
+        return {}
+
+    def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+        self.calls.append(extra_instruction)
+        answer = history[-1]["answer"]
+        if len(self.calls) == 1:
+            return {
+                "question": "首轮双重无效。",
+                "requirement_quote": "编造的岗位要求",
+                "followup_quote": "编造的追问引用",
+            }
+        # 只有同时收到两类核验错误时才一次修好；旧实现第二次只修岗位要求。
+        if "followup_quote" in extra_instruction and "requirement_quote" in extra_instruction:
+            return {
+                "question": "请具体说明你如何保证缓存一致性。",
+                "requirement_quote": "熟悉 Redis 缓存",
+                "followup_quote": answer[:12],
+            }
+        if "requirement_quote" in extra_instruction:
+            return {
+                "question": "第二次只修复岗位绑定。",
+                "requirement_quote": "熟悉 Redis 缓存",
+                "followup_quote": "仍不存在的追问引用",
+            }
+        return {
+            "question": "第三次只修复追问。",
+            "requirement_quote": "",
+            "followup_quote": answer[:12],
+        }
+
+
+def test_requirement_and_followup_failures_share_one_retry():
+    print("== 追问与岗位依据联合重试 ==")
+    iv = JointRequirementFollowupInterviewer()
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+        job_title="后端实习生",
+        job_description="任职要求：熟悉 Redis 缓存，并了解 MySQL。",
+    )
+    record["job_competencies"] = [
+        {
+            "id": "job-competency-1",
+            "name": "缓存设计",
+            "requirement_quote": "熟悉 Redis 缓存",
+        }
+    ]
+    record["rounds"] = [{
+        "question": "介绍一次缓存实践",
+        "answer": "我使用 Redis 缓存热点数据，最终降低数据库压力。",
+        "feedback": {},
+    }]
+    q = interview.generate_next_question(iv, record)
+    check("双重无效只重试一次，共两次模型调用", len(iv.calls) == 2, str(len(iv.calls)))
+    check("重试指令同时包含两类错误", "followup_quote" in iv.calls[1] and "requirement_quote" in iv.calls[1], iv.calls[1])
+    check("联合重试后保留岗位能力绑定", q["competency_name"] == "缓存设计" and q["requirement_quote"] == "熟悉 Redis 缓存", str(q))
+    check("调用日志记录总重试一次", record["call_log"][-1]["input_summary"]["retries"] == 1, str(record["call_log"][-1]))
+
+
 def test_reanswer_and_summary():
     print("== 重答完整反馈与训练总结 ==")
     iv = MockInterviewer()
@@ -609,6 +696,7 @@ def test_reanswer_and_summary():
 def test_asr_and_recorded_voice():
     print("== 语音转写与录音节奏 ==")
     import io
+    import importlib.util
     import math
     import struct
     import wave
@@ -616,7 +704,12 @@ def test_asr_and_recorded_voice():
     from core import asr, voice
 
     check("asr 模块可导入", isinstance(asr.available(), bool), str(asr.available()))
-    check("繁转简可用", asr.to_simplified("我覺得這個活動很好") == "我觉得这个活动很好", asr.to_simplified("我覺得這個活動很好"))
+    traditional = "我覺得這個活動很好"
+    converted = asr.to_simplified(traditional)
+    if importlib.util.find_spec("opencc") is None:
+        check("未安装 OpenCC 时文本原样返回", converted == traditional, converted)
+    else:
+        check("繁转简可用", converted == "我觉得这个活动很好", converted)
     empty = asr.transcribe(b"")
     check("空录音返回错误", "error" in empty, str(empty))
 
@@ -656,6 +749,7 @@ def main():
         test_full_mock_loop(tmpdir)
         test_retry_on_bad_quote()
         test_followup_quote_is_enforced_with_retry_and_safe_fallback()
+        test_requirement_and_followup_failures_share_one_retry()
         test_retry_on_missing_feedback_kind()
         test_reanswer_and_summary()
         test_asr_and_recorded_voice()

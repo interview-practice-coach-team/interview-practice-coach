@@ -9,7 +9,9 @@ import requests
 
 
 class CloudStoreError(RuntimeError):
-    pass
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class CloudTrainingStore:
@@ -52,8 +54,14 @@ class CloudTrainingStore:
             raise CloudStoreError("无法连接云端记录服务，请检查网络") from exc
         if response.status_code >= 400:
             if response.status_code in (401, 403):
-                raise CloudStoreError("登录已过期或无权访问该记录，请重新登录")
-            raise CloudStoreError(f"云端记录服务返回错误（{response.status_code}）")
+                raise CloudStoreError(
+                    "登录已过期或无权访问该记录，请重新登录",
+                    status_code=response.status_code,
+                )
+            raise CloudStoreError(
+                f"云端记录服务返回错误（{response.status_code}）",
+                status_code=response.status_code,
+            )
         return response
 
     @staticmethod
@@ -66,7 +74,12 @@ class CloudTrainingStore:
             raise CloudStoreError("云端返回格式不正确")
         return [item["record"] for item in payload if isinstance(item, dict) and isinstance(item.get("record"), dict)]
 
-    def save_record(self, record: dict, user_id: str) -> tuple[bool, str]:
+    def save_record(
+        self,
+        record: dict,
+        user_id: str,
+        raise_on_error: bool = False,
+    ) -> tuple[bool, str]:
         session_id = str(record.get("session_id") or "").strip()
         if not session_id or not user_id:
             return False, "缺少训练编号或用户编号，拒绝保存"
@@ -90,22 +103,25 @@ class CloudTrainingStore:
             )
             rows = self._rows(response)
         except CloudStoreError as exc:
+            if raise_on_error:
+                raise
             return False, str(exc)
         if not rows or rows[0] != record:
             return False, "云端读回校验不一致，记录尚未确认保存"
         return True, "ok"
 
-    def list_records(self, user_id: str) -> list[dict]:
+    def list_full_records(self, user_id: str, limit: int = 100) -> list[dict]:
         if not user_id:
             return []
-        try:
-            response = self._request(
-                "GET",
-                f"?user_id=eq.{quote(user_id)}&select=record&order=created_at.desc&limit=100",
-            )
-            records = self._rows(response)
-        except CloudStoreError:
-            return []
+        safe_limit = max(1, min(100, int(limit)))
+        response = self._request(
+            "GET",
+            f"?user_id=eq.{quote(user_id)}&select=record&order=created_at.desc&limit={safe_limit}",
+        )
+        return self._rows(response)
+
+    def list_records(self, user_id: str, limit: int = 100) -> list[dict]:
+        records = self.list_full_records(user_id, limit=limit)
         return [
             {
                 "session_id": rec.get("session_id", ""),
@@ -117,7 +133,12 @@ class CloudTrainingStore:
             for rec in records
         ]
 
-    def load_record(self, session_id: str, user_id: str) -> tuple[dict | None, str]:
+    def load_record(
+        self,
+        session_id: str,
+        user_id: str,
+        raise_on_error: bool = False,
+    ) -> tuple[dict | None, str]:
         if not session_id or not user_id:
             return None, "missing_id"
         try:
@@ -127,6 +148,8 @@ class CloudTrainingStore:
             )
             rows = self._rows(response)
         except CloudStoreError as exc:
+            if raise_on_error:
+                raise
             return None, str(exc)
         if not rows:
             return None, "not_found"
