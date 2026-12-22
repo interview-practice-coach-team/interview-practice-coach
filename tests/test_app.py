@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from streamlit.testing.v1 import AppTest
 
 from core.config import load_config
+from core.llm import OpenAICompatInterviewer
 
 
 def click(at: AppTest, label: str):
@@ -39,9 +40,35 @@ def main():
         print("OK 通过访问码")
     print("OK 启动进入设置页")
 
-    at.selectbox[0].set_value("学生组织面试")
-    at.text_input[0].set_value("候选人")
-    at.text_input[1].set_value("练习结构化表达")
+    assert any(field.label == "API 密钥" for field in at.text_input), "侧边栏应提供 API 密钥入口"
+    assert any(field.label == "API 服务商" for field in at.selectbox), "侧边栏应提供服务商选择"
+    original_test_connection = OpenAICompatInterviewer.test_connection
+    OpenAICompatInterviewer.test_connection = lambda self: None
+    try:
+        next(field for field in at.text_input if field.label == "API 密钥").set_value(
+            "test-key"
+        )
+        click(at, "测试并启用")
+        assert not at.exception, f"API 设置异常: {at.exception}"
+        assert any(
+            "真实调用 · deepseek-chat" in item.value for item in at.info
+        ), "API 测试成功后应切换到真实模型模式"
+        click(at, "清除个人 API 密钥")
+        assert not at.exception, f"清除 API 设置异常: {at.exception}"
+        assert any(
+            "样例模式（离线，无真实 AI）" in item.value for item in at.info
+        ), "清除个人密钥后应恢复应用默认模式"
+    finally:
+        OpenAICompatInterviewer.test_connection = original_test_connection
+    print("OK 页面内 API 设置可启用并清除")
+
+    next(field for field in at.selectbox if field.label == "面试场景").set_value(
+        "学生组织面试"
+    )
+    next(field for field in at.text_input if field.label == "你的角色").set_value("候选人")
+    next(field for field in at.text_input if field.label == "这次想练什么").set_value(
+        "练习结构化表达"
+    )
     assert at.number_input[0].proto.min == 4, "界面必须至少完成四轮"
     at.number_input[0].set_value(4)
     assert any(field.label == "招聘描述 / JD（可选）" for field in at.text_area)
@@ -50,16 +77,38 @@ def main():
     print("OK 设置完成，生成首题")
 
     for i in range(4):
-        at.text_area[0].set_value("我负责组织了上学期的迎新活动，最终有80多人参加，效果不错。")
+        answer = (
+            "是啥"
+            if i == 0
+            else "我负责组织了上学期的迎新活动，最终有80多人参加，效果不错。"
+        )
+        at.text_area[0].set_value(answer)
         click(at, "提交回答")
         assert not at.exception, f"第{i+1}轮提交异常: {at.exception}"
         joined = " ".join(m.value for m in at.markdown)
-        assert "切题" in joined and "理由" in joined and "表达" in joined
+        ui_text = (
+            joined
+            + " ".join(m.value for m in at.warning)
+            + " ".join(m.value for m in at.info)
+        )
         if i == 0:
-            assert "回答原文（可核验证据）" in joined, "反馈应先区分可核验的用户原文"
-            assert "AI 判断" in joined, "反馈应标明哪些内容是模型判断"
+            assert "回答证据判断 · 证据不足" in joined
+            assert "样例模式规则判断（非 AI）" in " ".join(
+                caption.value for caption in at.caption
+            )
+            assert "AI 判断 ·" not in joined
+            assert "本轮面部与仪态观察" in joined
+            assert "本轮未采样面部/仪态数据" in ui_text
+            assert "第 1 轮 · 本轮反馈" in joined, "反馈页应标明刚完成的轮次"
+        else:
+            assert "切题" in joined and "理由" in joined and "表达" in joined
+            if i == 1:
+                assert "样例模式" in ui_text, "离线规则反馈必须明确标注为样例"
         if i < 3:
             click(at, "下一题")
+            if i == 0:
+                next_page = " ".join(m.value for m in at.markdown)
+                assert "第 2 轮 · 面试官提问" in next_page, "下一题应进入下一轮而非继续显示上一轮"
         print(f"OK 第{i+1}轮问答完成")
 
     click(at, "结束并保存")
