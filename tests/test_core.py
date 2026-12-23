@@ -941,6 +941,176 @@ def test_job_scheduler_prioritizes_uncovered_requirement():
     check("调度兜底仍明确标注为程序兜底", result["fallback_used"] is True, str(result))
 
 
+def _six_requirement_job_record():
+    requirements = [
+        ("job-competency-1", "自动化测试", "熟练使用 pytest 编写测试"),
+        ("job-competency-2", "接口验证", "能阅读 HTTP 接口文档并使用 Postman 或 curl 验证接口"),
+        ("job-competency-3", "技术笔记", "能编写清晰的技术笔记"),
+        ("job-competency-4", "稳定出勤", "每周至少到岗三天并稳定出勤"),
+        ("job-competency-5", "评审沟通", "能在代码评审中说明修改原因"),
+        ("job-competency-6", "Git 协作", "能使用 Git 提交并整理变更"),
+    ]
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+        min_rounds=6,
+        job_title="软件测试实习生",
+        job_description="任职要求：" + "；".join(item[2] for item in requirements),
+    )
+    record["job_competencies"] = [
+        {"id": item[0], "name": item[1], "requirement_quote": item[2]}
+        for item in requirements
+    ]
+    return record
+
+
+def _append_sufficient_job_round(record, competency_index: int):
+    competency = record["job_competencies"][competency_index]
+    requirement = competency["requirement_quote"]
+    answer = f"我为模拟练习准备了一段经历，用具体行动说明“{requirement}”，最终结果可以核对。"
+    record["rounds"].append({
+        "question": f"请说明你如何体现“{requirement}”。",
+        "answer": answer,
+        "question_basis": "job_description",
+        "requirement_quote": requirement,
+        "competency_id": competency["id"],
+        "competency_name": competency["name"],
+        "answer_sufficient": True,
+        "feedback": {
+            "job_alignment": {
+                "status": "有相关证据",
+                "requirement_quote": requirement,
+                "answer_quote": answer[:18],
+                "note": "回答给出了具体行动和结果。",
+            }
+        },
+        "checks": {
+            "job_requirement_quote_ok": True,
+            "job_answer_quote_ok": True,
+            "job_alignment_status_valid": True,
+            "job_alignment_note_present": True,
+            "job_requirement_matches_question": True,
+        },
+    })
+
+
+def test_job_followup_fallback_uses_uncovered_requirement():
+    print("== JD 追问兜底不消耗覆盖轮次 ==")
+
+    class BadQuoteButUncoveredInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def __init__(self):
+            self.calls = 0
+
+        def generate_feedback(self, *args, **kwargs):
+            return {}
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            self.calls += 1
+            return {
+                "question": "你当时如何判断先做什么？有没有考虑过其他做法？",
+                "followup_quote": "这句原话不在上一轮回答中",
+                "requirement_quote": "能阅读 HTTP 接口文档并使用 Postman 或 curl 验证接口",
+            }
+
+    record = _six_requirement_job_record()
+    _append_sufficient_job_round(record, 0)
+    interviewer = BadQuoteButUncoveredInterviewer()
+    result = interview.generate_next_question(interviewer, record)
+    check("无效追问经过一次重试后使用程序调度", interviewer.calls == 2, str(interviewer.calls))
+    check(
+        "JD 兜底优先覆盖下一条未提问能力",
+        result["competency_id"] == "job-competency-2",
+        str(result),
+    )
+    check(
+        "JD 兜底保留岗位原文绑定",
+        result["question_basis"] == "job_description"
+        and result["requirement_quote"] == "能阅读 HTTP 接口文档并使用 Postman 或 curl 验证接口",
+        str(result),
+    )
+    check(
+        "JD 兜底不再退化成同一活动的通用追问",
+        "判断先做什么" not in result["question"],
+        result["question"],
+    )
+
+
+def test_sufficient_jd_answer_hard_pivots_to_uncovered_requirement():
+    print("== 充分回答后 JD 能力硬切换 ==")
+
+    class SemanticallyRepeatedInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def generate_feedback(self, *args, **kwargs):
+            return {}
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            return {
+                "question": "请继续说明刚才那个活动里的阈值还能怎样调整？",
+                "followup_quote": history[-1]["answer"][:12],
+                "requirement_quote": "能阅读 HTTP 接口文档并使用 Postman 或 curl 验证接口",
+            }
+
+    record = _six_requirement_job_record()
+    _append_sufficient_job_round(record, 0)
+    result = interview.generate_next_question(SemanticallyRepeatedInterviewer(), record)
+    check("充分回答后不等模型犯错就启用岗位调度", result["fallback_used"] is True, str(result))
+    check(
+        "模型只换了能力标签也必须切到真实未覆盖题",
+        result["competency_id"] == "job-competency-2"
+        and "刚才那个活动里的阈值" not in result["question"],
+        str(result),
+    )
+    check(
+        "硬切换题明确进入新的岗位要求",
+        "能阅读 HTTP 接口文档并使用 Postman 或 curl 验证接口" in result["question"],
+        result["question"],
+    )
+
+
+def test_six_requirement_job_never_wastes_rounds_on_generic_fallback():
+    print("== 六项 JD 六轮连续覆盖 ==")
+
+    class AlwaysBrokenFollowupInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def generate_feedback(self, *args, **kwargs):
+            return {}
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            return {
+                "question": "你当时如何判断先做什么？",
+                "followup_quote": "这句原话不在上一轮回答中",
+                "requirement_quote": "能阅读 HTTP 接口文档并使用 Postman 或 curl 验证接口",
+            }
+
+    record = _six_requirement_job_record()
+    _append_sufficient_job_round(record, 0)
+    interviewer = AlwaysBrokenFollowupInterviewer()
+    selected_ids = []
+    for expected_index in range(1, 6):
+        result = interview.generate_next_question(interviewer, record)
+        selected_ids.append(result["competency_id"])
+        check(
+            f"第 {expected_index + 1} 轮切到未覆盖能力",
+            result["competency_id"] == f"job-competency-{expected_index + 1}",
+            str(result),
+        )
+        _append_sufficient_job_round(record, expected_index)
+
+    coverage = interview.build_summary(record)["job_coverage"]
+    check(
+        "六项能力在六轮内全部被提问",
+        len(set(selected_ids)) == 5
+        and all(item["status"] != "未覆盖" for item in coverage),
+        str(coverage),
+    )
+
+
 def test_safe_followup_fallback_clears_job_binding():
     print("== 追问兜底不冒充岗位引用 ==")
 
@@ -973,6 +1143,9 @@ def test_safe_followup_fallback_clears_job_binding():
     record["rounds"] = [{
         "question": "请讲一次测试经历。",
         "answer": "我用 pytest 编写12项测试，最终全部通过。",
+        "question_basis": "job_description",
+        "requirement_quote": "熟悉 HTTP 接口能力",
+        "competency_id": "job-competency-1",
         "feedback": {},
     }]
     result = interview.generate_next_question(InvalidFollowupInterviewer(), record)
@@ -1303,6 +1476,9 @@ def main():
         test_retry_on_bad_quote()
         test_followup_quote_is_enforced_with_retry_and_safe_fallback()
         test_job_scheduler_prioritizes_uncovered_requirement()
+        test_job_followup_fallback_uses_uncovered_requirement()
+        test_sufficient_jd_answer_hard_pivots_to_uncovered_requirement()
+        test_six_requirement_job_never_wastes_rounds_on_generic_fallback()
         test_safe_followup_fallback_clears_job_binding()
         test_sufficient_answer_uses_program_theme_pivot_without_jd()
         test_coverage_keeps_strongest_evidence_across_rounds()

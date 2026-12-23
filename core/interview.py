@@ -1037,18 +1037,45 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         "未覆盖能力" in text or "已有充分证据" in text
         for text in issues
     )
+    followup_fallback_needed = bool(
+        history
+        and (
+            evaluated["followup_quote_ok"] is False
+            or evaluated["question_repeat"]
+        )
+    )
+    last_answer_sufficient = bool(
+        history and history[-1].get("answer_sufficient") is True
+    )
     scheduler_target = None
-    if has_job_description and scheduling_failed and uncovered_competencies:
+    if (
+        has_job_description
+        and uncovered_competencies
+        and (
+            last_answer_sufficient
+            or scheduling_failed
+            or followup_fallback_needed
+        )
+    ):
         scheduler_target = uncovered_competencies[0]
-    if scheduling_failed and scheduler_target is not None:
+    if scheduler_target is not None:
         q, follow = _safe_job_question(history, scheduler_target)
         competency = scheduler_target
         requirement_quote = scheduler_target["requirement_quote"]
         requirement_quote_ok = True
         fallback_used = True
-        fallback_reason = (
-            "模型仍重复已覆盖能力，已由程序切换到尚未覆盖的岗位要求"
-        )
+        if last_answer_sufficient:
+            fallback_reason = (
+                "上一轮回答已有充分证据，程序已切换到尚未覆盖的岗位要求"
+            )
+        elif followup_fallback_needed and not scheduling_failed:
+            fallback_reason = (
+                "模型追问未通过核验，程序已切换到尚未覆盖的岗位要求"
+            )
+        else:
+            fallback_reason = (
+                "模型仍重复已覆盖能力，已由程序切换到尚未覆盖的岗位要求"
+            )
     elif (
         scheduling_failed
         or (
@@ -1066,9 +1093,7 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         requirement_quote = ""
         requirement_quote_ok = None
         competency = None
-    elif history and (
-        evaluated["followup_quote_ok"] is False or evaluated["question_repeat"]
-    ):
+    elif followup_fallback_needed:
         q, follow = _safe_followup_question(history)
         fallback_used = True
         fallback_reason = (
