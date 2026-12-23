@@ -26,6 +26,7 @@ from core.llm import (
 from core.verification import (
     answer_is_too_short,
     answer_signal_count,
+    feedback_reports_off_topic,
     detect_vague_feedback,
     normalize_for_match,
     quote_context_is_present,
@@ -124,6 +125,169 @@ def test_feedback_prompt_contract():
     )
     check("重答提示词包含目标判断字段", "practice_target_result" in captured["system"])
     check("重答提示词携带练习目标", "先说结论" in captured["user"])
+
+
+def test_feedback_integrity_and_sufficiency_contract():
+    print("== 反馈诚信边界与充分回答 ==")
+    captured = {}
+    interviewer = OpenAICompatInterviewer("https://example.invalid", "key", "model")
+    interviewer._chat_json = lambda system, user: captured.update(system=system, user=user) or {}
+    interviewer.generate_feedback(
+        "学生组织面试",
+        "请讲一次经历。",
+        "我虚构了一段模拟经历，用它练习如何说明自己的行动。",
+    )
+    check(
+        "反馈提示禁止建议删除真实性限定",
+        "不得建议删除或弱化“虚构、模拟、练习、假设”等真实性限定" in captured["system"],
+    )
+
+    answer = "我虚构了一段模拟经历，用它练习如何说明自己的行动。"
+    feedback = {
+        "answer_sufficiency": {"status": "足以评价", "note": "回答明确说明了练习材料。"},
+        "comments": {
+            key: {
+                "kind": "strength",
+                "text": f"“{answer[:10]}”清楚说明了这是一段模拟练习。",
+                "quote": answer[:10],
+            }
+            for key in ("切题", "理由", "表达")
+        },
+        "experience": False,
+        "suggestion": "删去“虚构的”这类削弱可信度的表述。",
+    }
+    checks, issues = interview._check_feedback(feedback, answer)
+    check(
+        "建议删除虚构声明触发诚信核验",
+        checks.get("integrity_preserved") is False
+        and any("真实性限定" in issue for issue in issues),
+        str(issues),
+    )
+    check(
+        "充分回答不强制编造改进点",
+        not any("缺少可改进点" in issue for issue in issues),
+        str(issues),
+    )
+    checks, issues = interview._check_feedback(
+        feedback, answer, question_requirement_quote=""
+    )
+    feedback["suggestion"] = "保留模拟说明，再补一个本人行动。"
+    checks, issues = interview._check_feedback(feedback, answer)
+    check("不删除模拟说明时诚信核验通过", checks.get("integrity_preserved") is True, str(issues))
+    check("没有偏题不算跑题", not feedback_reports_off_topic("你的回答没有偏题，紧扣问题。"))
+    check("明确指出偏题才触发提示", feedback_reports_off_topic("回答偏离主题，没有回应问题。"))
+
+    class AlwaysUnsafeInterviewer(MockInterviewer):
+        def generate_feedback(self, scene, question, answer, extra_instruction=""):
+            sample = answer[:10]
+            return {
+                "answer_sufficiency": {
+                    "status": "足以评价",
+                    "note": "回答说明了这是模拟练习。",
+                },
+                "comments": {
+                    key: {
+                        "kind": "strength",
+                        "text": f"“{sample}”明确说明这是模拟练习。",
+                        "quote": sample,
+                    }
+                    for key in ("切题", "理由", "表达")
+                },
+                "experience": False,
+                "suggestion": "删去“虚构的”这类削弱可信度的表述。",
+            }
+
+    record = interview.new_session(
+        "学生组织面试", "候选人", "练表达", {"provider": "mock", "model": ""}
+    )
+    turn = interview.generate_feedback(
+        AlwaysUnsafeInterviewer(),
+        record,
+        "请讲一次经历",
+        answer,
+    )
+    check("诚信违规会触发一次重试", turn["retries"] == 1, str(turn["retries"]))
+    check(
+        "重试仍违规时隐藏不安全建议",
+        turn["feedback"]["suggestion"] == ""
+        and turn["checks"]["integrity_preserved"] is False,
+        str(turn["feedback"]),
+    )
+    numeric_answer = "F1优于1与0.01，说明精确率更有参考价值。"
+    numeric_feedback = {
+        "answer_sufficiency": {"status": "足以评价", "note": "给出了指标比较。"},
+        "comments": {
+            key: {
+                "kind": "strength",
+                "text": "你比较了F1、1与0.01之间的关系。",
+                "quote": "F1优于1与0.01",
+            }
+            for key in ("切题", "理由", "表达")
+        },
+        "experience": False,
+        "suggestion": "",
+    }
+    numeric_feedback["comments"]["理由"]["text"] = (
+        "“F1优于1与0.01”里的0.1优于1与0.01，体现了比较意识。"
+    )
+    numeric_checks, numeric_issues = interview._check_feedback(
+        numeric_feedback, numeric_answer
+    )
+    check(
+        "反馈不得把原回答数字改写成另一个数字",
+        numeric_checks.get("numeric_claims_preserved") is False
+        and any("数字" in issue for issue in numeric_issues),
+        str(numeric_issues),
+    )
+    numeric_feedback["comments"]["理由"]["text"] = (
+        "“F1优于1与0.01”保留了原回答中的指标比较。"
+    )
+    numeric_checks, numeric_issues = interview._check_feedback(
+        numeric_feedback, numeric_answer
+    )
+    check(
+        "忠实复用原数字时通过核验",
+        numeric_checks.get("numeric_claims_preserved") is True,
+        str(numeric_issues),
+    )
+
+
+def test_next_question_prompt_uses_full_sufficiency_history():
+    print("== 下一题提示读取回答充分性 ==")
+    captured = {}
+    interviewer = OpenAICompatInterviewer("https://example.invalid", "key", "model")
+    interviewer._chat_json = lambda system, user: captured.update(
+        system=system, user=user
+    ) or {"question": "请换一段经历说明团队协作。", "followup_quote": "", "requirement_quote": ""}
+    interviewer.generate_next_question(
+        "学生组织面试",
+        [{
+            "question": "请讲一次组织活动。",
+            "answer": "我负责组织迎新，最终80人参加。",
+            "answer_sufficient": True,
+            "answer_sufficiency": {
+                "status": "足以评价",
+                "note": "已经有具体行动和结果。",
+            },
+            "question_basis": "general",
+            "requirement_quote": "",
+            "competency_id": "",
+            "competency_name": "",
+            "job_alignment": {},
+            "suggestion": "",
+            "missing_components": [],
+        }],
+    )
+    check(
+        "完整历史传入回答充分性说明",
+        "已经有具体行动和结果" in captured["user"],
+        captured["user"],
+    )
+    check(
+        "充分回答后要求切换主题",
+        "上一轮回答已有充分证据时，必须换一个主题或不同维度" in captured["system"],
+        captured["system"],
+    )
 
 
 def test_job_specific_interview_context():
@@ -546,6 +710,28 @@ def test_components():
     check("结果由程序判定", s3["结果"]["present"] is True and s3["结果"]["by"] == "program")
     s4 = component_summary("我性格开朗，所以适合这个组织。")
     check("无结果标记不误判", s4["结果"]["present"] is False)
+    metric_answers = (
+        "平均响应 85 毫秒。",
+        "准确率 0.83。",
+        "F1 0.72。",
+        "用户评分 4.6/5。",
+        "响应时间从 5 分钟压到 4.6 分钟。",
+        "12 项测试全部通过。",
+    )
+    for answer in metric_answers:
+        metric = component_summary(answer)
+        check(f"识别指标数字：{answer}", metric["数字"]["present"], str(metric["数字"]))
+        check(f"识别指标结果：{answer}", metric["结果"]["present"], str(metric["结果"]))
+    weak_time = component_summary("大一上学期我参加了活动。")
+    check("年级和时间不是数字证据", not weak_time["数字"]["present"], str(weak_time["数字"]))
+    check("年级和时间不冒充具体经历证据", not weak_time["具体经历"]["present"], str(weak_time["具体经历"]))
+    repeated = component_summary("最终有2人参加。" * 175)
+    check(
+        "长回答的重复证据只保留一次",
+        repeated["数字"]["evidence"].count("2人") == 1
+        and len(repeated["数字"]["evidence"]) <= 5,
+        str(repeated["数字"]["evidence"]),
+    )
 
 
 def test_storage(tmpdir: Path):
@@ -681,6 +867,225 @@ def test_followup_quote_is_enforced_with_retry_and_safe_fallback():
     check("连续失败时使用程序安全追问", safe.get("fallback_used") is True, str(safe))
     check("安全追问仍包含已核验的上一轮原话", safe["check"].get("followup_quote_ok") is True, str(safe["check"]))
     check("安全追问引用确实来自上一轮", safe["followup_quote"] in record["rounds"][0]["answer"], safe["followup_quote"])
+
+
+class CoveredRequirementInterviewer(BaseInterviewer):
+    provider = "openai_compat"
+
+    def __init__(self):
+        self.calls = 0
+
+    def generate_feedback(self, *args, **kwargs):
+        return {}
+
+    def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+        self.calls += 1
+        return {
+            "question": f"请再次说明你如何使用 pytest 编写测试（第{self.calls}次）。",
+            "followup_quote": history[-1]["answer"][:12],
+            "requirement_quote": "熟练使用 pytest 编写测试",
+        }
+
+
+def test_job_scheduler_prioritizes_uncovered_requirement():
+    print("== 岗位能力调度优先未覆盖项 ==")
+    iv = CoveredRequirementInterviewer()
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+        job_title="测试实习生",
+        job_description="任职要求：熟练使用 pytest 编写测试；每周至少到岗三天并稳定出勤。",
+    )
+    record["job_competencies"] = [
+        {
+            "id": "job-competency-1",
+            "name": "自动化测试",
+            "requirement_quote": "熟练使用 pytest 编写测试",
+        },
+        {
+            "id": "job-competency-2",
+            "name": "实习出勤",
+            "requirement_quote": "每周至少到岗三天并稳定出勤",
+        },
+    ]
+    record["rounds"] = [{
+        "question": "请说明你如何使用 pytest 编写测试。",
+        "answer": "我用 pytest 编写了12项测试并全部通过。",
+        "question_basis": "job_description",
+        "requirement_quote": "熟练使用 pytest 编写测试",
+        "competency_id": "job-competency-1",
+        "competency_name": "自动化测试",
+        "answer_sufficient": True,
+        "feedback": {
+            "job_alignment": {
+                "status": "有相关证据",
+                "requirement_quote": "熟练使用 pytest 编写测试",
+                "answer_quote": "我用 pytest 编写了12项测试",
+                "note": "回答给出了测试工具和结果。",
+            }
+        },
+        "checks": {
+            "job_requirement_quote_ok": True,
+            "job_answer_quote_ok": True,
+            "job_alignment_status_valid": True,
+            "job_alignment_note_present": True,
+            "job_requirement_matches_question": True,
+        },
+    }]
+    result = interview.generate_next_question(iv, record)
+    check("已覆盖能力再次被选中时触发一次重试", iv.calls == 2, str(iv.calls))
+    check("模型仍漏问时由程序切到未覆盖能力", result["competency_id"] == "job-competency-2", str(result))
+    check("兜底换题保留未覆盖要求原文", result["requirement_quote"] == "每周至少到岗三天并稳定出勤", str(result))
+    check("调度兜底仍明确标注为程序兜底", result["fallback_used"] is True, str(result))
+
+
+def test_safe_followup_fallback_clears_job_binding():
+    print("== 追问兜底不冒充岗位引用 ==")
+
+    class InvalidFollowupInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def generate_feedback(self, *args, **kwargs):
+            return {}
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            return {
+                "question": "请说明 pytest fixture 怎么写。",
+                "followup_quote": "不存在于上一轮的回答",
+                "requirement_quote": "熟悉 HTTP 接口能力",
+            }
+
+    record = interview.new_session(
+        "求职实习面试",
+        "候选人",
+        "练岗位问题",
+        {"provider": "openai_compat", "model": "test"},
+        job_title="后端实习生",
+        job_description="任职要求：熟悉 HTTP 接口能力。",
+    )
+    record["job_competencies"] = [{
+        "id": "job-competency-1",
+        "name": "接口能力",
+        "requirement_quote": "熟悉 HTTP 接口能力",
+    }]
+    record["rounds"] = [{
+        "question": "请讲一次测试经历。",
+        "answer": "我用 pytest 编写12项测试，最终全部通过。",
+        "feedback": {},
+    }]
+    result = interview.generate_next_question(InvalidFollowupInterviewer(), record)
+    check("追问兜底清空能力名称", result["competency_name"] == "", str(result))
+    check("追问兜底清空能力 ID", result["competency_id"] == "", str(result))
+    check("追问兜底不再标记 JD 已核验", result["check"]["requirement_quote_ok"] is None, str(result))
+    check("追问兜底统一标为通用承接", result["question_basis"] == "general", str(result))
+    check(
+        "追问兜底不会截断英文词",
+        "pytest" in result["followup_quote"]
+        and result["followup_quote"].endswith("。"),
+        result["followup_quote"],
+    )
+
+
+def test_sufficient_answer_uses_program_theme_pivot_without_jd():
+    print("== 充分回答后硬切换到新主题 ==")
+
+    class RepeatedDrillInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def generate_feedback(self, *args, **kwargs):
+            return {}
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            return {
+                "question": "还能把同一个活动的阈值继续降低多少？",
+                "followup_quote": history[-1]["answer"][:12],
+                "requirement_quote": "",
+            }
+
+    record = interview.new_session(
+        "学生组织面试",
+        "候选人",
+        "练结构化表达",
+        {"provider": "openai_compat", "model": "test"},
+    )
+    record["rounds"] = [{
+        "question": "请讲一次你如何验证活动效果。",
+        "answer": "我负责组织迎新，最终80人参加，满意度评分4.6/5。",
+        "answer_sufficient": True,
+        "feedback": {
+            "answer_sufficiency": {
+                "status": "足以评价",
+                "note": "已经有具体行动、结果和指标。",
+            }
+        },
+        "checks": {},
+    }]
+    result = interview.generate_next_question(RepeatedDrillInterviewer(), record)
+    check("充分回答后模型仍下钻时使用程序换题", result["fallback_used"] is True, str(result))
+    check("程序换题不再追问同一阈值", "阈值" not in result["question"], result["question"])
+    check(
+        "程序换题明确要求换一段经历或主题",
+        "换" in result["question"] and "经历" in result["question"],
+        result["question"],
+    )
+
+
+def test_coverage_keeps_strongest_evidence_across_rounds():
+    print("== 岗位覆盖聚合保留最强证据 ==")
+    requirement = "熟悉 Redis 缓存"
+    record = {
+        "job_competencies": [{
+            "id": "job-competency-1",
+            "name": "缓存设计",
+            "requirement_quote": requirement,
+        }],
+        "rounds": [
+            {
+                "requirement_quote": requirement,
+                "competency_id": "job-competency-1",
+                "feedback": {
+                    "job_alignment": {
+                        "status": "有相关证据",
+                        "requirement_quote": requirement,
+                        "answer_quote": "我设计缓存失效策略",
+                        "note": "给出了本人设计。",
+                    }
+                },
+                "checks": {
+                    "job_requirement_quote_ok": True,
+                    "job_answer_quote_ok": True,
+                    "job_alignment_status_valid": True,
+                    "job_alignment_note_present": True,
+                    "job_requirement_matches_question": True,
+                },
+            },
+            {
+                "requirement_quote": requirement,
+                "competency_id": "job-competency-1",
+                "feedback": {
+                    "job_alignment": {
+                        "status": "部分体现",
+                        "requirement_quote": requirement,
+                        "answer_quote": "我了解缓存",
+                        "note": "只说明了概念。",
+                    }
+                },
+                "checks": {
+                    "job_requirement_quote_ok": True,
+                    "job_answer_quote_ok": True,
+                    "job_alignment_status_valid": True,
+                    "job_alignment_note_present": True,
+                    "job_requirement_matches_question": True,
+                },
+            },
+        ],
+    }
+    coverage = interview.build_summary(record)["job_coverage"]
+    check("覆盖结果不被后轮弱证据降级", coverage[0]["status"] == "有相关证据", str(coverage))
+    check("最强证据保留原始轮次", coverage[0]["round"] == 1, str(coverage))
+    check("最强证据保留原始回答引用", coverage[0]["answer_quote"] == "我设计缓存失效策略", str(coverage))
 
 
 def test_repeated_questions_use_targeted_fallback():
@@ -884,6 +1289,8 @@ def main():
         test_json_extraction()
         test_api_connection_check()
         test_feedback_prompt_contract()
+        test_feedback_integrity_and_sufficiency_contract()
+        test_next_question_prompt_uses_full_sufficiency_history()
         test_job_specific_interview_context()
         test_short_answers_are_judged_by_interviewer()
         test_job_competency_map()
@@ -895,6 +1302,10 @@ def main():
         test_full_mock_loop(tmpdir)
         test_retry_on_bad_quote()
         test_followup_quote_is_enforced_with_retry_and_safe_fallback()
+        test_job_scheduler_prioritizes_uncovered_requirement()
+        test_safe_followup_fallback_clears_job_binding()
+        test_sufficient_answer_uses_program_theme_pivot_without_jd()
+        test_coverage_keeps_strongest_evidence_across_rounds()
         test_repeated_questions_use_targeted_fallback()
         test_requirement_and_followup_failures_share_one_retry()
         test_retry_on_missing_feedback_kind()

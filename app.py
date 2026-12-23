@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import html as _html
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -29,202 +30,17 @@ from core.cloud_store import CloudStoreError
 from core.config import load_config
 from core.llm import LLMError, OpenAICompatInterviewer, build_interviewer
 from core import scenes
-from core.verification import detect_vague_feedback, quote_context_is_present, verify_quote
+from core.verification import (
+    detect_vague_feedback,
+    feedback_reports_off_topic,
+    quote_context_is_present,
+    verify_quote,
+)
 
-st.set_page_config(page_title="面试陪练官", layout="wide")
-
-st.markdown(
-    """<style>
-    html, body, .stApp, .stMarkdown, .stText, .stCaption, input, textarea, button {
-        font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
-    }
-    :root {
-        --coach-ink: #17324D;
-        --coach-muted: #607387;
-        --coach-accent: #147D78;
-        --coach-border: #DCE6EA;
-        --coach-surface: #FFFFFF;
-    }
-    [data-testid="stAppViewContainer"] {
-        background: #F5F8FA;
-        color: #243B53 !important;
-    }
-    [data-testid="stAppViewContainer"] .stMarkdown,
-    [data-testid="stAppViewContainer"] .stText,
-    [data-testid="stAppViewContainer"] label,
-    [data-testid="stAppViewContainer"] p,
-    [data-testid="stAppViewContainer"] li,
-    [data-testid="stAppViewContainer"] h1,
-    [data-testid="stAppViewContainer"] h2,
-    [data-testid="stAppViewContainer"] h3 {
-        color: #243B53 !important;
-    }
-    [data-testid="stHeader"] {
-        background: rgba(245, 248, 250, 0.88);
-    }
-    [data-testid="stSidebar"] {
-        background: #EDF3F5;
-        border-right: 1px solid var(--coach-border);
-        color: #243B53 !important;
-    }
-    [data-testid="stSidebar"] .stMarkdown,
-    [data-testid="stSidebar"] label,
-    [data-testid="stSidebar"] p,
-    [data-testid="stSidebar"] span {
-        color: #243B53 !important;
-    }
-    [data-testid="stSidebar"] h1,
-    [data-testid="stSidebar"] h2,
-    h1, h2, h3 {
-        color: var(--coach-ink);
-        letter-spacing: -0.02em;
-    }
-    [data-testid="stCaptionContainer"] {
-        color: var(--coach-muted) !important;
-    }
-    mark {
-        background: #D8F2EC;
-        color: #155E59;
-        padding: 0.08em 0.18em;
-        border-radius: 4px;
-    }
-    [data-testid="stVerticalBlockBorderWrapper"] {
-        background: var(--coach-surface);
-        border-color: var(--coach-border);
-        border-radius: 14px;
-    }
-    [data-testid="stButton"] > button,
-    [data-testid="stFormSubmitButton"] > button {
-        min-height: 2.7rem;
-        border-radius: 9px;
-        font-weight: 600;
-        transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
-    }
-    [data-testid="stButton"] > button:hover,
-    [data-testid="stFormSubmitButton"] > button:hover {
-        border-color: var(--coach-accent);
-        transform: translateY(-1px);
-    }
-    [data-testid="stProgressBar"] > div {
-        background-color: #E1EBEF !important;
-    }
-    [data-testid="stProgressBar"] > div > div {
-        background-color: var(--coach-accent) !important;
-    }
-    [data-testid="stTextArea"] textarea,
-    [data-testid="stTextInput"] input {
-        border-radius: 9px;
-        background: #FFFFFF !important;
-        color: #243B53 !important;
-    }
-    [data-testid="stNumberInput"] input,
-    [data-baseweb="select"] > div {
-        background: #FFFFFF !important;
-        color: #243B53 !important;
-    }
-    input[role="combobox"] {
-        min-height: 2.7rem;
-        border: 1px solid #C9D6DF !important;
-        border-radius: 9px !important;
-        background: #FFFFFF !important;
-        color: #243B53 !important;
-    }
-    [data-baseweb="select"] * {
-        color: #243B53 !important;
-    }
-    [data-testid="stSelectbox"] button[aria-haspopup="listbox"] {
-        background: #FFFFFF !important;
-        color: #243B53 !important;
-        border-left: 1px solid var(--coach-border) !important;
-    }
-    [data-testid="stSelectbox"] button[aria-haspopup="listbox"] svg {
-        color: #243B53 !important;
-        fill: currentColor !important;
-    }
-    [data-testid="stNumberInputStepDown"],
-    [data-testid="stNumberInputStepUp"] {
-        background: #FFFFFF !important;
-        border-left: 1px solid var(--coach-border) !important;
-        color: #243B53 !important;
-    }
-    [data-testid="stNumberInputStepDown"] svg,
-    [data-testid="stNumberInputStepUp"] svg {
-        color: #243B53 !important;
-        fill: currentColor !important;
-    }
-    [data-testid="stNumberInputStepDown"]:disabled {
-        color: #8193A0 !important;
-    }
-    [data-testid="stNumberInputStepDown"]:disabled svg {
-        color: #8193A0 !important;
-    }
-    [data-testid="stRadioOption"] > div > div:first-child {
-        background: #FFFFFF !important;
-        border: 2px solid #708596 !important;
-    }
-    [data-testid="stRadioOption"][data-selected="true"] > div > div:first-child {
-        background: var(--coach-accent) !important;
-        border-color: var(--coach-accent) !important;
-    }
-    [data-testid="stRadioOption"][data-selected="true"] > div > div:first-child > div {
-        background: #FFFFFF !important;
-    }
-    [data-testid="stTextInput"] input::placeholder,
-    [data-testid="stTextArea"] textarea::placeholder {
-        color: #687D90 !important;
-        opacity: 1;
-    }
-    [data-testid="stFormSubmitButton"] button[kind="primary"],
-    [data-testid="stButton"] button[kind="primary"],
-    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
-    [data-testid="stBaseButton-primaryFormSubmit"] {
-        background: var(--coach-accent) !important;
-        border-color: var(--coach-accent) !important;
-        color: #FFFFFF !important;
-    }
-    [data-testid="stFormSubmitButton"] button[kind="primary"] *,
-    [data-testid="stButton"] button[kind="primary"] *,
-    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] *,
-    [data-testid="stBaseButton-primaryFormSubmit"] * {
-        color: #FFFFFF !important;
-    }
-    [data-testid="stExpandSidebarButton"],
-    [data-testid="stBaseButton-headerNoPadding"] {
-        color: #243B53 !important;
-    }
-    [data-testid="stExpandSidebarButton"] *,
-    [data-testid="stBaseButton-headerNoPadding"] * {
-        color: #243B53 !important;
-        fill: currentColor !important;
-    }
-    [data-testid="stBaseButton-secondary"],
-    [data-testid="stFormSubmitButton"] button:not([kind="primary"]):not([kind="primaryFormSubmit"]),
-    [data-testid="stButton"] button:not([kind="primary"]):not([kind="primaryFormSubmit"]) {
-        background: #FFFFFF !important;
-        border: 1px solid #B9C9D3 !important;
-        color: #243B53 !important;
-    }
-    [data-testid="stBaseButton-secondary"] *,
-    [data-testid="stFormSubmitButton"] button:not([kind="primary"]):not([kind="primaryFormSubmit"]) *,
-    [data-testid="stButton"] button:not([kind="primary"]):not([kind="primaryFormSubmit"]) * {
-        color: #243B53 !important;
-        fill: currentColor !important;
-    }
-    [data-testid="stBaseButton-secondary"]:hover,
-    [data-testid="stFormSubmitButton"] button:not([kind="primary"]):not([kind="primaryFormSubmit"]):hover,
-    [data-testid="stButton"] button:not([kind="primary"]):not([kind="primaryFormSubmit"]):hover {
-        background: #F1F7F8 !important;
-        border-color: var(--coach-accent) !important;
-    }
-    @media (max-width: 700px) {
-        .block-container {
-            padding-top: 1rem;
-            padding-left: 1rem;
-            padding-right: 1rem;
-        }
-    }
-    </style>""",
-    unsafe_allow_html=True,
+st.set_page_config(
+    page_title="面试陪练官",
+    layout="wide",
+    initial_sidebar_state="auto",
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -329,8 +145,18 @@ def account_gate() -> None:
             confirm_password = st.text_input("确认密码", type="password", key="register_confirm")
             submitted = st.form_submit_button("注册", type="primary", use_container_width=True)
         if submitted:
+            validation_errors = []
+            canonical_username = str(new_username or "").strip().lower()
+            if not re.fullmatch(r"[a-z0-9_]{4,24}", canonical_username):
+                validation_errors.append(
+                    "用户名需为 4—24 位，只能包含英文字母、数字和下划线"
+                )
+            if len(new_password) < 8:
+                validation_errors.append("密码至少需要 8 位")
             if new_password != confirm_password:
-                st.error("两次输入的密码不一致")
+                validation_errors.append("两次输入的密码不一致")
+            if validation_errors:
+                st.error("；".join(validation_errors))
             else:
                 try:
                     with st.spinner("正在创建账号…"):
@@ -372,7 +198,7 @@ def clear_user_llm_config() -> None:
         st.session_state.pop(f"user_api_model_{provider_name}", None)
 
 
-with st.sidebar.expander("AI API 设置", expanded=cfg.get("provider") == "mock"):
+with st.sidebar.expander("AI API 设置", expanded=False):
     active_user_config = st.session_state.get("user_llm_config")
     session_in_progress = st.session_state.get("stage") in ("answering", "feedback")
     if session_in_progress:
@@ -716,7 +542,8 @@ def component_table(components: dict):
                 st.markdown(f"**{name}**")
                 st.markdown("已出现" if info.get("present") else "可以补充")
                 source = "程序核对" if info.get("by") == "program" else "AI 标注参考"
-                st.caption(f"{source} · {'、'.join(info.get('evidence') or []) or '暂无原文线索'}")
+                evidence = list(dict.fromkeys(info.get("evidence") or []))[:5]
+                st.caption(f"{source} · {'、'.join(evidence) or '暂无原文线索'}")
 
 
 def render_feedback(turn: dict):
@@ -731,6 +558,11 @@ def render_feedback(turn: dict):
         comments = {}
     answer = turn.get("answer", "")
     checks = turn.get("checks", {})
+    if checks.get("integrity_preserved") is False:
+        st.error(
+            "诚信边界提醒：模型曾建议删除或弱化“虚构 / 模拟 / 练习”等真实性限定，"
+            "这条建议已被隐藏。请保留真实说明，不要把它改成看似真实经历。"
+        )
     verified_comments = {}
     for key, comment in comments.items():
         if not isinstance(comment, dict):
@@ -782,7 +614,7 @@ def render_feedback(turn: dict):
         st.info("仅展示通过引用和具体性核验的评语；未通过项已隐藏。")
     qcomment = verified_comments.get("切题", {})
     qtext = qcomment.get("text", "") if qcomment else ""
-    if any(k in qtext for k in ("偏离", "跑题", "没有回应", "未回应", "答非所问", "偏题")):
+    if feedback_reports_off_topic(qtext):
         st.warning("疑似偏离主题：请紧扣问题重新组织回答")
     groups = (
         ("做得好的地方", "strength"),
@@ -975,6 +807,14 @@ def render_summary(rec: dict):
 if st.session_state.stage == "setup":
     st.title("开始一次面试训练")
     st.caption("选择面试场景和练习重点；岗位 JD、背景资料与口头回答都可以按需使用。")
+    if st.button(
+        "查看训练趋势",
+        key="main_trend_setup",
+        use_container_width=True,
+    ):
+        st.session_state.stage = "trend"
+        st.session_state.error = None
+        st.rerun()
     with st.container(border=True):
         with st.form("setup_form"):
             st.markdown("#### 01 · 练习设置")
@@ -1061,6 +901,10 @@ elif st.session_state.stage in ("answering", "feedback"):
             min(1.0, done_rounds / required_rounds),
             text=f"训练进度 · 已完成 {done_rounds}/{required_rounds} 轮",
         )
+        st.caption(
+            "当前未保存训练只保留在本次页面会话；刷新会丢失，"
+            "完成后请点击“结束并保存”。"
+        )
         if rec.get("background"):
             st.caption(f"背景：{rec['background']}")
         if rec.get("job_title"):
@@ -1082,6 +926,8 @@ elif st.session_state.stage in ("answering", "feedback"):
         st.markdown(f"### {q['question']}")
         if q.get("fallback_used"):
             st.info(q.get("fallback_reason") or "本题已改用程序生成的安全追问。")
+            if not q.get("requirement_quote"):
+                st.caption("本题由程序兜底承接，不是模型生成的岗位依据。")
         if q.get("competency_name"):
             st.markdown(f"**本题考察能力：{q['competency_name']}**")
             st.caption(f"对应招聘要求：{q.get('requirement_quote', '')}")
@@ -1312,6 +1158,8 @@ elif st.session_state.stage in ("answering", "feedback"):
             st.rerun()
         reanswers = turn.get("reanswers") or ([turn["reanswer"]] if turn.get("reanswer") else [])
         if reanswers:
+            st.markdown("**第一次回答原文**")
+            st.write(turn.get("answer", ""))
             st.caption("第一次回答的成分")
             component_table(turn["components"])
             for attempt, rea in enumerate(reanswers, 1):
@@ -1475,6 +1323,8 @@ elif st.session_state.stage == "review":
     for i, t in enumerate(rec["rounds"], 1):
         st.markdown(f"### 第 {i} 轮")
         st.markdown(f"**问题**：{t.get('question', '')}")
+        st.markdown("**第一次回答原文**")
+        st.write(t.get("answer", ""))
         render_feedback(t)
         component_table(t.get("components", {}))
         reanswers = t.get("reanswers") or ([t["reanswer"]] if t.get("reanswer") else [])

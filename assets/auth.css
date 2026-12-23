@@ -76,6 +76,13 @@ label,
     box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.12);
 }
 
+[data-testid="stTextInputRootElement"] input:focus-visible,
+[data-testid="stTextAreaRootElement"] textarea:focus-visible,
+button[data-baseweb="tab"]:focus-visible {
+    outline: 2px solid var(--auth-accent);
+    outline-offset: 2px;
+}
+
 button[data-baseweb="tab"] {
     color: var(--auth-muted);
     font-weight: 650;
@@ -129,7 +136,7 @@ button[data-baseweb="tab"][aria-selected="true"] {
     transform: rotate(4deg);
 }
 
-/* Auth runs after the shared theme and overrides the legacy light palette. */
+/* Auth runs after the shared light theme. */
 [data-testid="stAppViewContainer"] {
     background:
         radial-gradient(circle at 50% -10%, rgba(200, 245, 106, 0.08), transparent 38%),

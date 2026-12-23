@@ -26,6 +26,12 @@ def click(at: AppTest, label: str):
 
 
 def main():
+    source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert 'initial_sidebar_state="auto"' in source, "宽屏展开侧栏、窄屏收起侧栏"
+    assert "--coach-accent" not in source, "应只保留共享主题，不能继续叠加旧蓝绿色内联 CSS"
+    assert "expanded=cfg.get(\"provider\") == \"mock\"" not in source, "API 设置不应默认展开挤占导航"
+    assert "当前未保存训练只保留在本次页面会话" in source, "训练页应明确提示刷新会丢失未保存进度"
+
     cfg = load_config(str(ROOT / "config.ini"))
     access_code = (cfg.get("access_code") or "").strip()
 
@@ -104,6 +110,17 @@ def main():
             assert "切题" in joined and "理由" in joined and "表达" in joined
             if i == 1:
                 assert "样例模式" in ui_text, "离线规则反馈必须明确标注为样例"
+                reanswer_field = next(
+                    field for field in at.text_area if field.label == "再答一遍"
+                )
+                reanswer_field.set_value(
+                    "我负责组织迎新活动，统筹10名志愿者，最终到场80人。"
+                )
+                click(at, "提交重答")
+                assert not at.exception, f"重答提交异常: {at.exception}"
+                comparison = " ".join(item.value for item in at.markdown)
+                assert "第一次回答原文" in comparison, "重答区应显示第一版完整原回答"
+                assert answer in comparison, "第一版原回答不能被省略"
         if i < 3:
             click(at, "下一题")
             if i == 0:

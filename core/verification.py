@@ -124,3 +124,38 @@ def detect_vague_feedback(text: str) -> tuple[bool, list[str]]:
         return False, []
     has_explanation = any(m in t for m in EXPLANATION_MARKERS)
     return (not has_explanation), hit
+
+
+OFF_TOPIC_TERMS = ("偏离主题", "跑题", "没有回应", "未回应", "答非所问", "偏题")
+NEGATIONS_BEFORE_OFF_TOPIC = (
+    "没有",
+    "并未",
+    "不是",
+    "并非",
+    "不属于",
+    "不算",
+    "未",
+    "不",
+    "无",
+    "避免",
+)
+
+
+def feedback_reports_off_topic(text: str) -> bool:
+    """Return whether an affirmative feedback clause says the answer is off-topic.
+
+    A simple substring check turns "回答没有偏题" into a false warning.  Check each
+    clause and ignore an off-topic term when it is immediately negated.
+    """
+    for clause in re.split(r"[。！？；;\n]+", str(text or "")):
+        for term in OFF_TOPIC_TERMS:
+            start = 0
+            while True:
+                index = clause.find(term, start)
+                if index < 0:
+                    break
+                prefix = clause[max(0, index - 8):index]
+                if not any(token in prefix for token in NEGATIONS_BEFORE_OFF_TOPIC):
+                    return True
+                start = index + len(term)
+    return False

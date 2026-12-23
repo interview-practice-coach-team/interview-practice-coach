@@ -58,6 +58,23 @@ def test_cloud_configuration_shows_account_gate_before_training():
     print("OK 云端配置先进入账号入口")
 
 
+def test_registration_validation_reports_all_problems_together():
+    at = run_with_config(
+        "[llm]\nprovider=mock\n[app]\ndata_dir=data\n"
+        "[supabase]\nurl=https://example.supabase.co\nanon_key=public-key\n"
+    )
+    next(field for field in at.text_input if "用户名（" in field.label).set_value("")
+    next(field for field in at.text_input if field.label == "设置密码（至少 8 位）").set_value("123")
+    next(field for field in at.text_input if field.label == "确认密码").set_value("456")
+    click(at, "注册")
+    assert not at.exception, at.exception
+    errors = " ".join(item.value for item in at.error)
+    assert "4—24 位" in errors, errors
+    assert "密码至少需要 8 位" in errors, errors
+    assert "两次输入的密码不一致" in errors, errors
+    print("OK 注册表单一次提示全部校验问题")
+
+
 def test_local_configuration_remains_offline_compatible():
     at = run_with_config("[llm]\nprovider=mock\n[app]\ndata_dir=data\n")
     assert not at.exception, at.exception
@@ -129,6 +146,7 @@ def main():
     old = os.environ.get("INTERVIEW_COACH_CONFIG")
     try:
         test_cloud_configuration_shows_account_gate_before_training()
+        test_registration_validation_reports_all_problems_together()
         test_local_configuration_remains_offline_compatible()
         test_trend_page_reads_saved_records_and_shows_rates()
         test_save_failure_keeps_feedback_and_never_claims_saved()
