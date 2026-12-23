@@ -11,9 +11,20 @@ from __future__ import annotations
 import re
 
 NUMBER_PATTERN = re.compile(
-    r"\d+(?:\.\d+)?\s*(?:%|％|个|人|次|天|周|月|年|小时|分钟|分|元|块钱|名|场|页|份|篇)"
-    r"|\d{4}\s*[年/-]\s*\d{1,2}\s*[月/-]\s*\d{1,2}"
-    r"|(?:大一|大二|大三|大四|上学期|下学期|去年|今年)"
+    r"(?<![A-Za-z0-9_.-])\d+(?:\.\d+)?\s*"
+    r"(?:%|％|个|人|次|天|周|月|年|小时|分钟|秒|毫秒|ms|条|项|倍|"
+    r"元|块钱|名|场|页|份|篇)"
+    r"|\d+(?:\.\d+)?\s*/\s*\d+(?:\.\d+)?"
+    r"|\d{4}\s*[年/-]\s*\d{1,2}\s*[月/-]\s*\d{1,2}",
+    re.IGNORECASE,
+)
+
+METRIC_VALUE_PATTERN = re.compile(
+    r"(?:平均响应|响应时间|响应|延迟|吞吐量|准确率|精确率|召回率|"
+    r"F1(?:[- ]?score)?|AUC|ROC[- ]?AUC|通过率|成功率|错误率|完成率|"
+    r"转化率|评分|得分)\s*(?:为|是|约|达到|降至|升至|[:：])?\s*"
+    r"\d+(?:\.\d+)?\s*(?:%|毫秒|ms|秒|分钟)?",
+    re.IGNORECASE,
 )
 
 ACTION_WORDS = (
@@ -39,16 +50,9 @@ ACTION_WORDS = (
 
 EXPERIENCE_MARKERS = (
     "有一次",
-    "曾经",
-    "当时",
-    "上学期",
-    "去年",
-    "大一",
-    "高中",
     "那次",
-    "记得",
-    "活动里",
-    "项目里",
+    "曾经有一次",
+    "之前有一次",
 )
 
 RESULT_MARKERS = (
@@ -64,11 +68,40 @@ RESULT_MARKERS = (
     "到场",
     "达到",
     "争取到",
+    "降低了",
+    "减少了",
+    "缩短了",
+    "压到",
+    "提高到了",
+    "改善",
+    "节省",
+    "实现了",
+    "避免了",
+)
+
+RESULT_PATTERN = re.compile(
+    r"(?:测试|检查|验证|审核|方案|项目)[^，。；;\n]{0,10}通过"
+    r"|全部通过"
+    r"|(?:降低|减少|缩短|提升|提高|压到)[^，。；;\n]{0,12}",
 )
 
 
+def _unique_limited(items: list[str], limit: int = 5) -> list[str]:
+    unique = []
+    for item in items:
+        value = str(item or "").strip()
+        if value and value not in unique:
+            unique.append(value)
+        if len(unique) >= limit:
+            break
+    return unique
+
+
 def detect_number(text: str) -> tuple[bool, list[str]]:
-    hits = [m.group(0) for m in NUMBER_PATTERN.finditer(text or "")]
+    source = text or ""
+    hits = [m.group(0) for m in NUMBER_PATTERN.finditer(source)]
+    hits.extend(m.group(0) for m in METRIC_VALUE_PATTERN.finditer(source))
+    hits = _unique_limited(hits)
     return bool(hits), hits
 
 
@@ -90,8 +123,11 @@ def detect_experience(text: str) -> tuple[bool, list[str]]:
 
 
 def detect_result(text: str) -> tuple[bool, list[str]]:
-    t = text or ""
-    hits = [w for w in RESULT_MARKERS if w in t]
+    source = text or ""
+    hits = [w for w in RESULT_MARKERS if w in source]
+    hits.extend(m.group(0) for m in RESULT_PATTERN.finditer(source))
+    hits.extend(m.group(0) for m in METRIC_VALUE_PATTERN.finditer(source))
+    hits = _unique_limited(hits)
     return bool(hits), hits
 
 

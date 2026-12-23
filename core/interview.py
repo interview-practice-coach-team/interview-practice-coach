@@ -7,7 +7,9 @@ AI 负责"说什么"（提问、评语、标注），Python 负责"算不算数"
 
 from __future__ import annotations
 
+import copy
 import json
+import re
 import time
 from difflib import SequenceMatcher
 from typing import Any
@@ -26,6 +28,37 @@ from .verification import (
 COMMENT_KEYS = ("切题", "理由", "表达")
 FEEDBACK_KINDS = {"strength", "improvement"}
 PRACTICE_TARGET_STATUSES = {"已体现", "部分体现", "尚未看到", "无法判断"}
+COVERAGE_PRIORITY = {
+    "暂未体现": 1,
+    "无法判断": 2,
+    "部分体现": 3,
+    "有相关证据": 4,
+}
+INTEGRITY_DELETE_RE = re.compile(
+    r"(?:删去|删除|去掉|隐去|省略|不要提|避免提及)[^。；;\n]{0,24}"
+    r"(?:虚构|模拟|练习|假设)",
+)
+INTEGRITY_WEAKEN_RE = re.compile(
+    r"(?:虚构|模拟|练习|假设)[^。；;\n]{0,24}"
+    r"(?:削弱可信度|降低可信度|显得不可信|影响可信度)",
+    re.IGNORECASE,
+)
+INTEGRITY_NEGATIONS = ("不要", "不得", "不能", "不可", "不应", "切勿", "无需", "保留")
+NUMERIC_TOKEN_RE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?:%|％)?")
+NUMERIC_COMPARISON_CUES = (
+    "优于",
+    "低于",
+    "高于",
+    "从",
+    "到",
+    "至",
+    "提升",
+    "降低",
+    "增加",
+    "减少",
+    "达到",
+    "压到",
+)
 
 
 def new_session(
@@ -91,7 +124,7 @@ def _job_competency_coverage(record: dict) -> list[dict]:
     coverage = []
     for competency in _job_competencies(record):
         requirement = competency.get("requirement_quote", "")
-        matched = []
+        strongest: dict | None = None
         attempted = False
         for round_number, turn in enumerate(record.get("rounds", []), 1):
             if (
@@ -111,27 +144,32 @@ def _job_competency_coverage(record: dict) -> list[dict]:
                 and checks.get("job_requirement_matches_question", True) is not False
                 and alignment.get("requirement_quote") == requirement
             ):
-                matched.append(
-                    {
-                        "status": alignment.get("status", "无法判断"),
-                        "note": alignment.get("note", ""),
-                        "answer_quote": alignment.get("answer_quote", ""),
-                        "round": round_number,
-                    }
-                )
+                candidate = {
+                    "status": alignment.get("status", "无法判断"),
+                    "note": alignment.get("note", ""),
+                    "answer_quote": alignment.get("answer_quote", ""),
+                    "round": round_number,
+                }
+                if (
+                    strongest is None
+                    or COVERAGE_PRIORITY.get(candidate["status"], 0)
+                    >= COVERAGE_PRIORITY.get(strongest["status"], 0)
+                ):
+                    strongest = candidate
         coverage.append(
             {
                 "competency_id": competency.get("id", ""),
                 "name": competency.get("name", ""),
                 "requirement_quote": requirement,
+                "requirement": requirement,
                 "status": (
-                    matched[-1]["status"]
-                    if matched
+                    strongest["status"]
+                    if strongest
                     else "无法判断" if attempted else "未覆盖"
                 ),
-                "note": matched[-1]["note"] if matched else "",
-                "answer_quote": matched[-1]["answer_quote"] if matched else "",
-                "round": matched[-1]["round"] if matched else None,
+                "note": strongest["note"] if strongest else "",
+                "answer_quote": strongest["answer_quote"] if strongest else "",
+                "round": strongest["round"] if strongest else None,
             }
         )
     return coverage
@@ -229,6 +267,7 @@ def _question_history_item(turn: dict) -> dict:
         "answer_sufficient": turn.get(
             "answer_sufficient", not answer_is_too_short(str(turn.get("answer", "")))
         ),
+        "answer_sufficiency": feedback.get("answer_sufficiency", {}),
         "question_basis": turn.get("question_basis", ""),
         "requirement_quote": turn.get("requirement_quote", ""),
         "competency_id": turn.get("competency_id", ""),
@@ -269,7 +308,7 @@ def _safe_followup_question(
     answer_sufficient = last.get("answer_sufficient", not answer_is_too_short(answer))
     missing = set(last.get("missing_components", []))
     cycle = max(0, len(history) - 1)
-    quote = answer[:28].strip()
+    quote = _safe_quote_excerpt(answer, 28)
     quote_ok = verify_quote(quote, answer)[0]
     if not quote_ok:
         quote = ""
@@ -332,6 +371,180 @@ def _safe_followup_question(
         + f"换个角度补充这件事：当时最大的限制是什么，你如何处理？（第{len(history) + 1}轮补充）",
         quote,
     )
+
+
+def _safe_quote_excerpt(answer: str, limit: int = 28) -> str:
+    """Take a verbatim prefix without cutting through an ASCII word."""
+    text = str(answer or "").strip()
+    if not text:
+        return ""
+    end = min(len(text), max(4, limit))
+    if end < len(text):
+        natural_breaks = [
+            text.rfind(mark, 0, end)
+            for mark in ("。", "！", "？", "；", "，", ",", " ")
+        ]
+        natural_end = max(natural_breaks)
+        if natural_end >= 11:
+            end = natural_end + (0 if text[natural_end] == " " else 1)
+    while (
+        end < len(text)
+        and end > 0
+        and re.match(r"[A-Za-z0-9_]", text[end - 1])
+        and re.match(r"[A-Za-z0-9_]", text[end])
+    ):
+        end -= 1
+    quote = text[:end].strip()
+    return quote if verify_quote(quote, text, min_len=1)[0] else ""
+
+
+def _safe_job_question(
+    history: list[dict],
+    competency: dict,
+) -> tuple[str, str]:
+    """Build an honest, program-selected question for an uncovered JD item."""
+    requirement = str(competency.get("requirement_quote", "") or "").strip()
+    last_answer = str(history[-1].get("answer", "") or "") if history else ""
+    follow = _safe_quote_excerpt(last_answer, 24)
+    anchor = f"你刚才提到“{follow}”。" if follow else ""
+    variants = (
+        f"请转向岗位要求“{requirement}”，结合一段具体经历，说明你本人采取了什么行动、结果如何。",
+        f"下一项需要核实“{requirement}”。请举一个相关经历，讲清你的职责、本人行动和可核对结果。",
+    )
+    offset = max(0, len(history) - 1) % len(variants)
+    for index in range(len(variants)):
+        question = anchor + variants[(offset + index) % len(variants)]
+        if not _question_repeats_history(question, history):
+            return question, follow
+    return (
+        anchor
+        + f"请用另一段经历说明“{requirement}”（第{len(history) + 1}轮补充）。",
+        follow,
+    )
+
+
+def _safe_pivot_question(history: list[dict]) -> tuple[str, str]:
+    """Leave an already-sufficient topic instead of drilling into another detail."""
+    last_answer = str(history[-1].get("answer", "") or "") if history else ""
+    follow = _safe_quote_excerpt(last_answer, 24)
+    anchor = f"你刚才已经提供了充分信息“{follow}”。" if follow else ""
+    variants = (
+        "下一题换一段不同的经历，重点说明你遇到意见冲突时如何判断并采取行动。",
+        "下一题换一个主题，请讲一次计划突然发生变化的经历，以及你的应对和结果。",
+        "请换一段经历，说明你如何发现问题、确定优先级，并验证行动是否有效。",
+        "请换一个场景，讲一次你需要说服他人或协调不同意见的经历，以及最后的结果。",
+    )
+    offset = max(0, len(history) - 1) % len(variants)
+    for index in range(len(variants)):
+        question = anchor + variants[(offset + index) % len(variants)]
+        if not _question_repeats_history(question, history):
+            return question, follow
+    return (
+        anchor
+        + f"请换一段不同经历说明你的判断和行动（第{len(history) + 1}轮补充）。",
+        follow,
+    )
+
+
+def _integrity_violation_terms(text: str) -> list[str]:
+    """Find advice that asks a candidate to hide a fictitious/simulated disclaimer."""
+    value = str(text or "")
+    violations = []
+    for pattern in (INTEGRITY_DELETE_RE, INTEGRITY_WEAKEN_RE):
+        for match in pattern.finditer(value):
+            prefix = value[max(0, match.start() - 8):match.start()]
+            if not any(token in prefix for token in INTEGRITY_NEGATIONS):
+                violations.append(match.group(0))
+    return violations
+
+
+def detect_integrity_violation(feedback: dict) -> list[str]:
+    """Return texts that would make an answer look more real by hiding its caveat."""
+    if not isinstance(feedback, dict):
+        return []
+    candidates = []
+    suggestion = feedback.get("suggestion")
+    if isinstance(suggestion, str):
+        candidates.append(suggestion)
+    comments = feedback.get("comments")
+    if isinstance(comments, dict):
+        for comment in comments.values():
+            if isinstance(comment, dict) and isinstance(comment.get("text"), str):
+                candidates.append(comment["text"])
+    violations = []
+    for candidate in candidates:
+        violations.extend(_integrity_violation_terms(candidate))
+    return violations
+
+
+def _sanitize_integrity_feedback(feedback: dict) -> dict:
+    """Hide still-untrusted advice after one retry while retaining safe feedback."""
+    if not isinstance(feedback, dict) or not detect_integrity_violation(feedback):
+        return feedback
+    cleaned = copy.deepcopy(feedback)
+    comments = cleaned.get("comments")
+    if isinstance(comments, dict):
+        for key in list(comments):
+            comment = comments[key]
+            if isinstance(comment, dict) and _integrity_violation_terms(
+                str(comment.get("text", ""))
+            ):
+                comments.pop(key, None)
+    if isinstance(cleaned.get("suggestion"), str) and _integrity_violation_terms(
+        cleaned["suggestion"]
+    ):
+        cleaned["suggestion"] = ""
+    return cleaned
+
+
+def _numeric_value(token: str) -> str:
+    return token.replace("％", "%").rstrip("%")
+
+
+def _unsupported_numeric_claims(text: str, answer: str) -> list[str]:
+    answer_values = {
+        _numeric_value(match.group(0))
+        for match in NUMERIC_TOKEN_RE.finditer(str(answer or ""))
+    }
+    unsupported = []
+    for clause in re.split(r"[。！？；;\n，,]+", str(text or "")):
+        if not any(cue in clause for cue in NUMERIC_COMPARISON_CUES):
+            continue
+        for match in NUMERIC_TOKEN_RE.finditer(clause):
+            token = match.group(0)
+            if _numeric_value(token) not in answer_values:
+                unsupported.append(token)
+    return unsupported
+
+
+def detect_numeric_rewrites(feedback: dict, answer: str) -> list[str]:
+    """Find changed digits in evaluative feedback that compares numeric values."""
+    if not isinstance(feedback, dict):
+        return []
+    comments = feedback.get("comments")
+    if not isinstance(comments, dict):
+        return []
+    changed = []
+    for comment in comments.values():
+        if isinstance(comment, dict) and isinstance(comment.get("text"), str):
+            changed.extend(_unsupported_numeric_claims(comment["text"], answer))
+    return changed
+
+
+def _sanitize_numeric_feedback(feedback: dict, answer: str) -> dict:
+    """Hide a comment after retry if it still changes a cited numeric relation."""
+    if not isinstance(feedback, dict) or not detect_numeric_rewrites(feedback, answer):
+        return feedback
+    cleaned = copy.deepcopy(feedback)
+    comments = cleaned.get("comments")
+    if isinstance(comments, dict):
+        for key in list(comments):
+            comment = comments[key]
+            if isinstance(comment, dict) and _unsupported_numeric_claims(
+                str(comment.get("text", "")), answer
+            ):
+                comments.pop(key, None)
+    return cleaned
 
 
 def _generate_checked_feedback(
@@ -404,6 +617,10 @@ def _generate_checked_feedback(
             job_description,
             question_requirement_quote,
         )
+    if checks.get("integrity_preserved") is False:
+        feedback = _sanitize_integrity_feedback(feedback)
+    if checks.get("numeric_claims_preserved") is False:
+        feedback = _sanitize_numeric_feedback(feedback, answer)
     return feedback, checks, issues, retries
 
 
@@ -594,8 +811,6 @@ def _check_feedback(
                 issues.append(f"{key}评语空泛（{','.join(words)}）")
         checks["strength_present"] = "strength" in kinds
         checks["improvement_present"] = "improvement" in kinds
-        if not checks["improvement_present"]:
-            issues.append("反馈缺少可改进点")
     if practice_target:
         result = feedback.get("practice_target_result")
         status = result.get("status") if isinstance(result, dict) else None
@@ -659,6 +874,18 @@ def _check_feedback(
         checks["job_alignment_note_present"] = isinstance(note, str) and bool(note.strip())
         if not checks["job_alignment_note_present"]:
             issues.append("岗位要求匹配判断缺少解释")
+    integrity_violations = detect_integrity_violation(feedback)
+    checks["integrity_preserved"] = not integrity_violations
+    if integrity_violations:
+        issues.append("反馈可能建议删除或弱化回答中的真实性限定")
+    numeric_rewrites = detect_numeric_rewrites(feedback, answer)
+    checks["numeric_claims_preserved"] = not numeric_rewrites
+    if numeric_rewrites:
+        issues.append(
+            "反馈改写或新增了回答中的数字关系（"
+            + "、".join(dict.fromkeys(numeric_rewrites))
+            + "）"
+        )
     return checks, issues
 
 
@@ -679,6 +906,21 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         and getattr(interviewer, "provider", "") != "mock"
     )
     competencies = context["job_competencies"]
+    coverage_by_id = {
+        item.get("competency_id", ""): item
+        for item in context.get("job_coverage", [])
+        if isinstance(item, dict)
+    }
+    uncovered_competencies = [
+        item
+        for item in context.get("job_coverage", [])
+        if isinstance(item, dict) and item.get("status") == "未覆盖"
+    ]
+    uncovered_ids = {
+        item.get("competency_id", "")
+        for item in uncovered_competencies
+        if item.get("competency_id")
+    }
     competency_by_quote = {
         normalize_for_match(item["requirement_quote"]): item
         for item in competencies
@@ -701,6 +943,20 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             req_ok = competency is not None
             if competency is not None:
                 requirement = competency["requirement_quote"]
+                selected_id = competency.get("id", "")
+                selected_coverage = coverage_by_id.get(selected_id, {})
+                if uncovered_ids and selected_id not in uncovered_ids:
+                    messages.append(
+                        "仍有未覆盖能力，必须优先选择未覆盖要求而不是重复已覆盖能力"
+                    )
+                elif (
+                    history
+                    and history[-1].get("answer_sufficient") is True
+                    and selected_coverage.get("status") == "有相关证据"
+                ):
+                    messages.append(
+                        "上一轮回答已有充分证据，不应继续追问同一能力，应转向不同主题"
+                    )
             else:
                 messages.append("题目没有选择能力地图中的已核验要求")
         elif has_job_description and requirement:
@@ -744,6 +1000,10 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             corrections.append(
                 "requirement_quote 必须是能力地图或招聘描述中的已核验要求原文，不得改写或编造"
             )
+        if any("未覆盖能力" in text or "已有充分证据" in text for text in evaluated["issues"]):
+            corrections.append(
+                "上一项已有充分证据或尚有能力未覆盖时，必须切换主题并优先选择未覆盖要求"
+            )
         if any("追问引用" in text for text in evaluated["issues"]):
             corrections.append(
                 "followup_quote 必须逐字出现在上一轮用户回答中，且是足以承接上文的连续原话"
@@ -773,23 +1033,54 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
     competency = evaluated["competency"]
     fallback_used = False
     fallback_reason = ""
-    if history and (
+    scheduling_failed = any(
+        "未覆盖能力" in text or "已有充分证据" in text
+        for text in issues
+    )
+    scheduler_target = None
+    if has_job_description and scheduling_failed and uncovered_competencies:
+        scheduler_target = uncovered_competencies[0]
+    if scheduling_failed and scheduler_target is not None:
+        q, follow = _safe_job_question(history, scheduler_target)
+        competency = scheduler_target
+        requirement_quote = scheduler_target["requirement_quote"]
+        requirement_quote_ok = True
+        fallback_used = True
+        fallback_reason = (
+            "模型仍重复已覆盖能力，已由程序切换到尚未覆盖的岗位要求"
+        )
+    elif (
+        scheduling_failed
+        or (
+            history
+            and history[-1].get("answer_sufficient") is True
+            and not has_job_description
+            and getattr(interviewer, "provider", "") != "mock"
+        )
+    ):
+        q, follow = _safe_pivot_question(history)
+        fallback_used = True
+        fallback_reason = (
+            "上一轮回答已有充分证据，程序已切换到另一段经历或主题，避免机械下钻"
+        )
+        requirement_quote = ""
+        requirement_quote_ok = None
+        competency = None
+    elif history and (
         evaluated["followup_quote_ok"] is False or evaluated["question_repeat"]
     ):
-        q, follow = _safe_followup_question(
-            history,
-            requirement_quote=requirement_quote if requirement_quote_ok is True else "",
-        )
+        q, follow = _safe_followup_question(history)
         fallback_used = True
         fallback_reason = (
             "模型问题与历史题目重复，已改为针对回答缺口的追问"
             if evaluated["question_repeat"]
             else "模型追问引用未通过核验，已改为基于已核验回答或补充请求"
         )
-        if requirement_quote_ok is not True:
-            requirement_quote = ""
-            requirement_quote_ok = None
-            competency = None
+        # A template follow-up is not evidence that a JD requirement was verified
+        # in this question.  Clear the binding to avoid contradictory UI badges.
+        requirement_quote = ""
+        requirement_quote_ok = None
+        competency = None
 
     question_unique = not _question_repeats_history(q, history)
     check: dict[str, Any] = {
@@ -805,7 +1096,7 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             ok, reason = verify_quote(
                 follow,
                 last_answer,
-                min_len=1 if fallback_used else 4,
+                min_len=4,
             )
             check["followup_quote_ok"] = ok
             check["followup_quote_reason"] = reason
@@ -832,7 +1123,11 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         "question": q,
         "followup_quote": follow,
         "requirement_quote": requirement_quote,
-        "competency_id": competency.get("id", "") if competency else "",
+        "competency_id": (
+            competency.get("id") or competency.get("competency_id", "")
+            if competency
+            else ""
+        ),
         "competency_name": competency.get("name", "") if competency else "",
         "question_basis": (
             "job_description"
@@ -961,31 +1256,17 @@ def build_summary(record: dict) -> dict:
     top = sorted(freq.items(), key=lambda kv: -kv[1])
     competencies = _job_competencies(record)
     if competencies:
-        coverage = []
-        for competency in competencies:
-            item = job_coverage.get(competency["requirement_quote"])
-            if item:
-                item = {
-                    **item,
-                    "competency_id": competency.get("id", ""),
-                    "name": competency.get("name", ""),
-                }
-            else:
-                attempted = any(
-                    turn.get("competency_id") == competency.get("id")
-                    or turn.get("requirement_quote") == competency["requirement_quote"]
-                    for turn in rounds
-                )
-                item = {
-                    "competency_id": competency.get("id", ""),
-                    "name": competency.get("name", ""),
-                    "requirement": competency["requirement_quote"],
-                    "status": "无法判断" if attempted else "未覆盖",
-                    "note": "",
-                    "answer_quote": "",
-                    "round": None,
-                }
-            coverage.append(item)
+        # Aggregate by competency across every round.  Otherwise a strong early
+        # answer is overwritten by a weaker detail follow-up in a later round.
+        coverage = [
+            {
+                **item,
+                "requirement": item.get(
+                    "requirement", item.get("requirement_quote", "")
+                ),
+            }
+            for item in _job_competency_coverage(record)
+        ]
     else:
         coverage = list(job_coverage.values())
     priority = {
