@@ -89,11 +89,13 @@ def analyze_audio(
             "silence_seconds": round(total_duration, 2),
             "pause_count": 0,
             "longest_pause_seconds": 0.0,
+            "pause_segments": [],
         }
     else:
         pause_count = 0
         longest = 0.0
         run = 0
+        pause_segments: list[dict] = []
         for i in range(first, last + 1):
             if not is_speech[i]:
                 run += 1
@@ -101,6 +103,12 @@ def analyze_audio(
                 if run * window_sec >= pause_min_ms / 1000:
                     pause_count += 1
                     longest = max(longest, run * window_sec)
+                    pause_segments.append(
+                        {
+                            "start_seconds": round((i - run) * window_sec, 2),
+                            "duration_seconds": round(run * window_sec, 2),
+                        }
+                    )
                 run = 0
 
         speech_windows = sum(1 for s in is_speech if s)
@@ -111,15 +119,65 @@ def analyze_audio(
             "silence_seconds": round(total_duration - speech_seconds, 2),
             "pause_count": pause_count,
             "longest_pause_seconds": round(longest, 2),
+            "pause_segments": pause_segments,
         }
 
     if reference_text:
         text = "".join(reference_text.split())
         if result["speech_seconds"] > 0:
             result["speech_rate"] = round(len(text) / result["speech_seconds"] * 60, 1)
-        result["filler_count"] = sum(reference_text.count(f) for f in FILLERS)
+        breakdown = {}
+        for filler in FILLERS:
+            count = reference_text.count(filler)
+            if count:
+                breakdown[filler] = count
+        result["filler_count"] = sum(breakdown.values())
+        result["filler_breakdown"] = breakdown
+        duration_minutes = result["duration_seconds"] / 60 if result["duration_seconds"] else 0
+        result["filler_rate_per_minute"] = (
+            round(result["filler_count"] / duration_minutes, 1)
+            if duration_minutes > 0
+            else 0.0
+        )
+        result["filler_per_100_chars"] = (
+            round(result["filler_count"] / max(1, len(text)) * 100, 1)
+        )
+        result["first_speech_delay_seconds"] = (
+            round(first * window_sec, 2) if first is not None else None
+        )
+        result["speech_ratio"] = (
+            round(result["speech_seconds"] / result["duration_seconds"], 3)
+            if result["duration_seconds"] > 0
+            else 0.0
+        )
+        result["hint"] = feedback_hint(result)
 
     return result
+
+
+def feedback_hint(result: dict) -> str:
+    """把客观节奏数据转成一条最值得行动的提示，不做性格或情绪评价。"""
+    fillers = int(result.get("filler_count") or 0)
+    filler_rate = float(result.get("filler_rate_per_minute") or 0)
+    rate = float(result.get("speech_rate") or 0)
+    pauses = int(result.get("pause_count") or 0)
+    delay = float(result.get("first_speech_delay_seconds") or 0)
+    if filler_rate >= 8:
+        breakdown = result.get("filler_breakdown") or {}
+        top = max(breakdown, key=breakdown.get) if breakdown else ""
+        focus = f"，最常出现的是“{top}”" if top else ""
+        return f"口头禅约 {filler_rate:.1f} 次/分钟{focus}；下一次先减少重复连接词。"
+    if rate >= 360:
+        return f"语速约 {rate:.0f} 字/分钟，偏快；下一次在关键结论后主动停半秒。"
+    if rate and rate <= 130:
+        return f"语速约 {rate:.0f} 字/分钟，偏慢；先把回答分成三点再展开。"
+    if pauses >= 4:
+        return f"共停顿 {pauses} 次；下一次先说清结构，减少句中断开。"
+    if delay >= 2:
+        return f"开口前等待约 {delay:.1f} 秒；可以先复述问题并给出一句结论。"
+    if fillers >= 2:
+        return f"出现 {fillers} 次口头禅；不必追求完全消失，先替换最高频的一个。"
+    return "回答节奏较平稳；继续注意先给结论，再补充依据。"
 
 
 def analyze_recorded_audio(audio_bytes: bytes, reference_text: str | None = None) -> dict:

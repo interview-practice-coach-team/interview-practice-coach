@@ -60,7 +60,11 @@ def to_simplified(text: str) -> str:
         return text
 
 
-def transcribe(audio_bytes: bytes, model_name: str = "base") -> dict:
+def transcribe(
+    audio_bytes: bytes,
+    model_name: str = "base",
+    beam_size: int = 3,
+) -> dict:
     """把录音转成文字，返回 text / confidence（0-100 代理值）/ engine / error。"""
     global _MODEL, _MODEL_NAME
     if not audio_bytes:
@@ -87,7 +91,7 @@ def transcribe(audio_bytes: bytes, model_name: str = "base") -> dict:
         segments, info = _MODEL.transcribe(
             io.BytesIO(audio_bytes),
             language="zh",
-            beam_size=5,
+            beam_size=max(1, min(5, int(beam_size))),
             vad_filter=True,
             # 短录音里沿用上文会让模型反复输出同一句（如连着几次"您好"）或凭空补一句，
             # 关掉后每段独立解码，幻觉明显减少。

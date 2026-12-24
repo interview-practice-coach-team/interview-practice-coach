@@ -31,7 +31,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "streamlit>=1.40" "requests>=2.31" "opencc-python-reimplemented>=0.1.7"
+          python -m pip install "streamlit>=1.40" "requests>=2.31" "opencc-python-reimplemented>=0.1.7" "python-pptx>=1.0" "python-docx>=1.1"
 
       - name: Reject tracked secrets
         shell: bash
@@ -49,6 +49,21 @@ jobs:
       - name: Run round-budget tests
         run: python tests/test_round_budget.py
 
+      - name: Run timing-state tests
+        run: python tests/test_timing.py
+
+      - name: Run student-org question-bank tests
+        run: python tests/test_question_bank.py
+
+      - name: Run coaching integration tests
+        run: python tests/test_coaching_integration.py
+
+      - name: Run presentation parsing tests
+        run: python tests/test_presentation.py
+
+      - name: Run presentation dispatch tests
+        run: python tests/test_presentation_dispatch.py
+
       - name: Run face-tracking logic tests
         run: python tests/test_face_tracker.py
 
@@ -60,6 +75,15 @@ jobs:
 
       - name: Run round-limit UI tests
         run: python tests/test_round_limit_ui.py
+
+      - name: Run presentation upload UI tests
+        run: python tests/test_presentation_ui.py
+
+      - name: Run timing and answer-mode UI tests
+        run: python tests/test_timing_mode_ui.py
+
+      - name: Run camera retake UI tests
+        run: python tests/test_camera_ui.py
 
       - name: Run account and cloud boundary tests
         run: python tests/test_accounts_cloud.py

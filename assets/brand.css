@@ -248,6 +248,34 @@ mark {
     line-height: 1.45;
 }
 
+.blessing-card {
+    margin-top: 1.4rem;
+    padding: 1.15rem 1.25rem;
+    border: 1px solid #bdd3c3;
+    border-radius: var(--ic-radius);
+    background:
+        linear-gradient(135deg, rgba(200, 245, 106, 0.28), rgba(255, 255, 255, 0.7)),
+        var(--ic-surface);
+    box-shadow: var(--ic-shadow);
+}
+
+.blessing-card span {
+    display: block;
+    margin-bottom: 0.35rem;
+    color: var(--ic-primary);
+    font-size: 0.78rem;
+    font-weight: 750;
+    letter-spacing: 0.08em;
+}
+
+.blessing-card p {
+    margin: 0;
+    color: #173b31;
+    font-size: 1.04rem;
+    font-weight: 650;
+    line-height: 1.8;
+}
+
 /* Shared palette and component states. */
 [data-testid="stAppViewContainer"] {
     background: var(--ic-bg) !important;

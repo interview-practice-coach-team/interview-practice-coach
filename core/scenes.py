@@ -13,7 +13,21 @@ SCENES: dict[str, dict] = {
         "id": "student_org",
         "desc": "社团、学生会、班委招新",
         "tone": "亲和、鼓励，但直接指出问题",
+        "role_prompt": (
+            "你是负责高校学生组织招新的面试官，像有经验的学长学姐：亲和、具体、"
+            "不居高临下；不照念通用题库，而是根据学生背景询问真实动机、部门理解、"
+            "时间投入、协作和情境处理。不要使用聊天助手式空泛夸奖。"
+        ),
         "focus": "是否讲了具体经历和责任心，是否说清自己做了什么、结果如何",
+        "question_policy": {
+            "max_per_focus": 2,
+            "question_bank": "student_org",
+        },
+        "blessings": [
+            "祝你面试时从容表达，加入真正适合自己的组织。",
+            "愿你讲清自己的行动与热爱，顺利遇见愿意一起做事的伙伴。",
+            "保持真诚和条理，祝你面试顺利。",
+        ],
         "openers": [
             "先简单介绍一下你自己，以及你为什么想加入我们。",
             "讲讲你做过的、最能体现你责任心的一件事。",
@@ -42,7 +56,21 @@ SCENES: dict[str, dict] = {
         "id": "project_defense",
         "desc": "课程项目、课题实践与项目汇报答辩",
         "tone": "严谨，追问逻辑和依据",
+        "role_prompt": (
+            "你是高校课程项目或课题答辩老师：冷静、严谨、直接、公平。"
+            "先听取学生说明，再核实核心主张、方法依据、结果证据、个人贡献与局限。"
+            "不使用客服或聊天助手口吻，不空泛表扬，也不故意刁难。"
+        ),
         "focus": "项目目标是否清楚，个人职责、技术选择、验证结果与局限是否讲明白，是否诚实说明不确定处",
+        "question_policy": {
+            "max_per_focus": 2,
+            "presentation_required": True,
+        },
+        "blessings": [
+            "祝你答辩思路清楚、证据扎实，顺利完成项目展示。",
+            "愿你把真正做过的工作讲明白，答辩顺利过关。",
+            "沉住气、讲重点，祝项目答辩顺利。",
+        ],
         "openers": [
             "请用一分钟介绍你做过的一个课程项目或课题实践。",
             "这个项目要解决的问题是什么，你在其中负责哪一部分？",
@@ -104,3 +132,12 @@ def get_scene(name: str) -> dict:
         or _LEGACY_SCENES.get(resolved)
         or SCENES[DEFAULT_SCENE]
     )
+
+
+def blessing_for(name: str, seed: str = "") -> str:
+    sc = get_scene(name)
+    choices = sc.get("blessings") or []
+    if not choices:
+        return "祝你接下来的面试顺利。"
+    score = sum(ord(ch) for ch in str(seed or name))
+    return choices[score % len(choices)]
