@@ -55,13 +55,32 @@ def analyze_face(image_bytes: bytes) -> dict:
         return {"available": True, "face_detected": False, "reason": "图片无法解析"}
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    smile_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_smile.xml")
-    eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml")
+    has_cascade = hasattr(cv2, "CascadeClassifier")
+    face_cascade = (
+        cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        if has_cascade
+        else None
+    )
+    smile_cascade = (
+        cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_smile.xml")
+        if has_cascade
+        else None
+    )
+    eye_cascade = (
+        cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml")
+        if has_cascade
+        else None
+    )
 
     faces = _yunet_faces(cv2, img)
     detector = "yunet"
     if faces is None:
+        if face_cascade is None:
+            return {
+                "available": False,
+                "face_detected": False,
+                "reason": "当前 OpenCV 不提供人脸级联且 YuNet 不可用",
+            }
         faces = face_cascade.detectMultiScale(
             gray, scaleFactor=1.1, minNeighbors=5, minSize=(60, 60)
         )
@@ -79,6 +98,16 @@ def analyze_face(image_bytes: bytes) -> dict:
     else:
         x, y, w, h = max(faces, key=lambda face: face[2] * face[3])
     x, y, w, h = (int(value) for value in (x, y, w, h))
+    if not has_cascade:
+        return {
+            "available": True,
+            "face_detected": True,
+            "face_detector": detector,
+            "smile": None,
+            "looking_at_camera": None,
+            "faces": int(len(faces)),
+            "summary": "检测到人脸；当前 OpenCV 版本不提供有限的微笑和眼部参考。",
+        }
     roi = gray[y : y + h, x : x + w]
     smiles = smile_cascade.detectMultiScale(roi, scaleFactor=1.8, minNeighbors=20, minSize=(25, 25))
     eyes = eye_cascade.detectMultiScale(roi, scaleFactor=1.1, minNeighbors=6, minSize=(20, 20))

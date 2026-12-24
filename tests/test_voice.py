@@ -50,6 +50,11 @@ def main():
     check("有效说话时长约 1.5 秒", 1.2 < res["speech_seconds"] < 1.8, str(res["speech_seconds"]))
     check("语速为正数", res.get("speech_rate", 0) > 0, str(res.get("speech_rate")))
     check("口头禅计数 >= 3", res.get("filler_count", 0) >= 3, str(res.get("filler_count")))
+    check("拆出口头禅原词", res.get("filler_breakdown", {}).get("嗯") == 1 and res.get("filler_breakdown", {}).get("然后") == 1, str(res.get("filler_breakdown")))
+    check("口头禅按分钟归一", res.get("filler_rate_per_minute", 0) > 50, str(res.get("filler_rate_per_minute")))
+    check("记录首次开口延迟", res.get("first_speech_delay_seconds") == 0.2, str(res.get("first_speech_delay_seconds")))
+    check("记录有效说话占比", res.get("speech_ratio") == 0.5, str(res.get("speech_ratio")))
+    check("给出客观可行动提示", bool(res.get("hint")) and ("口头禅" in res["hint"] or "语速" in res["hint"]), str(res.get("hint")))
 
     bad = analyze_audio(b"not a wav")
     check("无效输入返回 error", "error" in bad, str(bad))

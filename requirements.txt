@@ -2,10 +2,14 @@ streamlit>=1.40
 streamlit-webrtc>=0.47.1
 tornado>=6.0.3
 requests>=2.31
+# 项目答辩文档：逐页读取 PPT/DOCX，并为截图和图表图片提供本地 OCR。
+python-pptx>=1.0
+python-docx>=1.1
+rapidocr>=2.0
+onnxruntime>=1.17
 # 摄像头仪态参考（可选）：固定在 4.10，5.x 移除了内置 Haar 级联。
-# Windows 本机装完整版；Linux 云端装 headless 版，避免缺 libGL 导致导入失败。
-opencv-python==4.10.0.84 ; sys_platform == "win32"
-opencv-python-headless==4.10.0.84 ; sys_platform != "win32"
+# 统一使用 headless，既满足 RapidOCR 的依赖上限，也避免与 GUI 版并存造成 cv2 版本冲突。
+opencv-python-headless==4.10.0.84
 # 摄像头仪态参考：MediaPipe Face Landmarker Tasks；连续采样由 streamlit-webrtc 提供。
 # 只在 Windows 本机安装：Linux 上它会拉入带 GUI 依赖的 opencv-contrib-python，
 # 云端不装则自动回退到 YuNet + Haar 的有限参考，不影响主流程。

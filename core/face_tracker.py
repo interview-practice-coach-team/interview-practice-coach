@@ -98,6 +98,7 @@ def _mediapipe_frame(image_bytes: bytes) -> dict:
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         return {"face_detected": False, "reason": "图片无法解析"}
+    brightness = float(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).mean())
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     landmarker = _get_face_mesh()
     with _engine_lock:
@@ -145,12 +146,27 @@ def _mediapipe_frame(image_bytes: bytes) -> dict:
     yaw = (pts[LM_NOSE][0] - center_x) / face_w
     eye_y = (pts[LM_LEFT_EYE_OUT][1] + pts[LM_RIGHT_EYE_OUT][1]) / 2
     pitch = (pts[LM_NOSE][1] - eye_y) / face_w
+    xs = [pt[0] for pt in pts.values()]
+    ys = [pt[1] for pt in pts.values()]
+    bbox_center_x = (min(xs) + max(xs)) / 2
+    bbox_center_y = (min(ys) + max(ys)) / 2
 
     smile = smile_ratio >= SMILE_RATIO
     eyes_open = ear > EAR_CLOSED
     side_face = abs(yaw) >= YAW_SIDE
     head_down = pitch >= PITCH_DOWN
     looking = (not side_face) and (not head_down) and eyes_open
+    reasons = []
+    if brightness < 55:
+        reasons.append("光线偏暗")
+    elif brightness > 225:
+        reasons.append("画面偏亮")
+    if face_w < 0.16:
+        reasons.append("离镜头过远")
+    elif face_w > 0.55:
+        reasons.append("离镜头过近")
+    if not (0.28 <= bbox_center_x <= 0.72 and 0.18 <= bbox_center_y <= 0.78):
+        reasons.append("脸部不够居中")
 
     return {
         "face_detected": True,
@@ -159,6 +175,11 @@ def _mediapipe_frame(image_bytes: bytes) -> dict:
         "ear": round(ear, 3),
         "yaw": round(yaw, 3),
         "pitch": round(pitch, 3),
+        "brightness": round(brightness, 1),
+        "face_size_ratio": round(face_w, 3),
+        "face_center": [round(bbox_center_x, 3), round(bbox_center_y, 3)],
+        "preflight_ok": not reasons,
+        "preflight_reason": "；".join(reasons) if reasons else "人脸位置和亮度合适",
         "side_face": side_face,
         "head_down": head_down,
         "looking_at_camera": looking,
@@ -169,7 +190,15 @@ def _haar_frame(image_bytes: bytes) -> dict:
     """回退：复用 OpenCV Haar 的单张分析，只给布尔指标。"""
     from . import expression
 
-    res = expression.analyze_face(image_bytes)
+    try:
+        res = expression.analyze_face(image_bytes)
+    except Exception as exc:
+        return {
+            "face_detected": False,
+            "reason": f"摄像头分析组件不可用：{exc}",
+            "preflight_ok": False,
+            "preflight_reason": "分析组件不可用",
+        }
     if not res.get("available"):
         return {"face_detected": False, "reason": res.get("reason", "摄像头不可用")}
     return {
@@ -183,8 +212,25 @@ def _haar_frame(image_bytes: bytes) -> dict:
         "ear": None,
         "yaw": None,
         "pitch": None,
+        "preflight_ok": None if res.get("face_detected") else False,
+        "preflight_reason": (
+            "基础人脸检测通过；当前回退引擎无法评价光线和构图"
+            if res.get("face_detected")
+            else "基础人脸检测未通过"
+        ),
         "reason": None if res.get("face_detected") else res.get("summary"),
     }
+
+
+def preflight_message(result: dict) -> str:
+    if not result.get("face_detected"):
+        reason = result.get("reason") or "未检测到人脸"
+        return f"{reason}；请调整位置或光线后重新拍摄。"
+    if result.get("preflight_ok") is None:
+        return f"基础检测通过：{result.get('preflight_reason') or '当前引擎仅支持有限自检'}。"
+    if result.get("preflight_ok") is False:
+        return f"建议重新拍摄：{result.get('preflight_reason') or '画面需要调整'}。"
+    return f"拍摄自检通过：{result.get('preflight_reason') or '人脸位置和亮度合适'}。"
 
 
 def analyze_frame(image_bytes: bytes, engine: str = "auto") -> dict:
@@ -207,7 +253,9 @@ def analyze_frame(image_bytes: bytes, engine: str = "auto") -> dict:
 class FaceStatsAccumulator:
     """把多帧单帧结果累加成行为统计。"""
 
-    def __init__(self):
+    def __init__(self, sample_interval: float | None = None):
+        self._sample_interval = sample_interval
+        self._in_view: list[bool] = []
         self._frames = 0
         self._face_frames = 0
         self._looking = 0
@@ -221,6 +269,8 @@ class FaceStatsAccumulator:
 
     def update(self, frame: dict) -> None:
         self._frames += 1
+        in_view = bool(frame.get("face_detected")) and frame.get("looking_at_camera") is not False
+        self._in_view.append(in_view)
         if not frame.get("face_detected"):
             return
         self._face_frames += 1
@@ -239,6 +289,24 @@ class FaceStatsAccumulator:
         def ratio(n: int):
             return round(n / face, 3) if face else None
 
+        away_events = 0
+        longest_away = 0.0
+        if self._sample_interval and self._in_view:
+            run = 0
+            runs: list[int] = []
+            for in_view in self._in_view:
+                if not in_view:
+                    run += 1
+                elif run:
+                    runs.append(run)
+                    run = 0
+            if run:
+                runs.append(run)
+            min_frames = max(1, round(1.5 / self._sample_interval))
+            significant = [length for length in runs if length >= min_frames]
+            away_events = len(significant)
+            longest_away = round(max(significant, default=0) * self._sample_interval, 1)
+
         return {
             "frames": self._frames,
             "face_frames": face,
@@ -247,6 +315,8 @@ class FaceStatsAccumulator:
             "head_down_ratio": ratio(self._head_down),
             "side_ratio": ratio(self._side),
             "smile_frame_ratio": ratio(self._smiling),
+            "away_events": away_events,
+            "longest_away_seconds": longest_away,
         }
 
 

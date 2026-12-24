@@ -132,6 +132,9 @@ def main():
     click(at, "结束并保存")
     assert not at.exception, f"保存异常: {at.exception}"
     assert any("记录已落盘" in s.value for s in at.success), "未显示保存成功"
+    assert any(
+        "blessing-card" in item.value for item in at.markdown
+    ), "结束页应显示与场景匹配的祝福卡片"
     print("OK 结束并保存成功")
 
     print("\nAPP FLOW PASSED")

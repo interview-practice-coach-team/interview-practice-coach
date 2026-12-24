@@ -16,7 +16,7 @@ class LiveFaceProcessor(VideoProcessorBase):
 
     def __init__(self):
         self._lock = Lock()
-        self._stats = FaceStatsAccumulator()
+        self._stats = FaceStatsAccumulator(sample_interval=0.3)
         self._last_sample = 0.0
         self._engine = None
         self._detector = None

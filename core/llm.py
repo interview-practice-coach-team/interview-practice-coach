@@ -154,7 +154,7 @@ class OpenAICompatInterviewer(BaseInterviewer):
             else ""
         )
         system = (
-            "你是\"面试陪练官\"里的面试官。用户正在准备【{scene}】。"
+            "{role_prompt}\n用户正在准备【{scene}】。"
             "教练风格：{tone}。反馈重点：{focus}。\n"
             "你只输出一个 JSON 对象，不要输出任何其他文字。\n"
             "结构：\n"
@@ -179,6 +179,7 @@ class OpenAICompatInterviewer(BaseInterviewer):
             "5) experience 只有在回答明确描述了具体个人经历时才为 true；"
             "6) 不生成分数、星级、排名或总体等级，不评价人格、情绪或面部仪态。"
         ).format(
+            role_prompt=sc.get("role_prompt", "你是严谨、具体的面试官。"),
             scene=scene,
             tone=sc["tone"],
             focus=sc["focus"],
@@ -274,7 +275,7 @@ class OpenAICompatInterviewer(BaseInterviewer):
         if extra_instruction:
             user += f"\n注意：{extra_instruction}"
         system = (
-            "你是\"面试陪练官\"里的面试官。用户正在准备【{scene}】。"
+            "{role_prompt}\n用户正在准备【{scene}】。"
             "这类面试侧重：{focus}。"
             "你只输出一个 JSON 对象："
             "{{\"question\":\"...\",\"followup_quote\":\"...\",\"requirement_quote\":\"...\"}}。\n"
@@ -286,7 +287,40 @@ class OpenAICompatInterviewer(BaseInterviewer):
             "若上一轮回答过短且没有足够原文，followup_quote 留空，不要制造引用，直接请用户补充事实。\n"
             "规则：若不是第一题且上一轮有足够原文，followup_quote 必须逐字复制上一轮回答中的原句；"
             "第一题或上一轮回答过短时 followup_quote 为空字符串。"
-        ).format(scene=scene, focus=sc["focus"])
+        ).format(
+            role_prompt=sc.get(
+                "role_prompt",
+                "你是严谨、具体的面试官，不使用聊天助手口吻。",
+            ),
+            scene=scene,
+            focus=sc["focus"],
+        )
+        question_bank = context.get("question_bank")
+        if isinstance(question_bank, list) and question_bank:
+            user += (
+                "\n【候选题库：优先根据学生背景选择未用主题；若使用题库，必须在 topic_id 填对应值】\n"
+                + json.dumps(question_bank, ensure_ascii=False)
+            )
+            system += (
+                "\n学生组织面试补充规则：同一 topic_id 最多问两次；"
+                "自我介绍两问后必须换主题。优先常见问题，再结合背景选择组织/部门问题和假设情境，"
+                "不要连续追问同一经历中的同一细节。可选输出字段："
+                '{"topic_id":"题库中的topic_id或self_intro","focus_dimension":"问题关注点"}。'
+            )
+        presentation_context = context.get("presentation")
+        if isinstance(presentation_context, dict) and presentation_context:
+            user += (
+                "\n【PPT 候选题与页码证据：必须从中选择，不得编造页码或原句】\n"
+                + json.dumps(presentation_context, ensure_ascii=False)
+            )
+            system += (
+                "\nPPT 项目答辩强制规则：每个问题必须返回整数 slide_number、"
+                "逐字出现在该页 searchable_text 中的 presentation_quote，以及该页允许的 "
+                "focus_dimension。不得引用封面装饰文字或编造数据。"
+                "同一页码与同一关注点默认最多问两次；只有上一题回答证据不足、空泛或矛盾时，"
+                "才允许对同一 focus_id 再追问一次。学生已经充分回答后必须换页或换关注方向。"
+                "优先选择核心主张、方法依据、结果证据和数据可信度的痛点题，不要机械按页顺序。"
+            )
         if has_job_context:
             system += (
                 "\n岗位资料规则：结合岗位名称、经验阶段、招聘描述和已有回答生成有针对性的问题；"
@@ -400,6 +434,35 @@ class MockInterviewer(BaseInterviewer):
         extra_instruction: str = "",
     ) -> dict:
         sc = scenes.get_scene(scene)
+        presentation = (job_context or {}).get("presentation")
+        candidates = (
+            presentation.get("candidates", [])
+            if isinstance(presentation, dict)
+            else []
+        )
+        if candidates:
+            target = candidates[0]
+            number = int(target.get("slide_number") or 0)
+            focus = str(target.get("focus_dimension") or "核心主张")
+            quote = str(target.get("claim_quote") or "")
+            templates = {
+                "方法依据": "为什么选择这个方案？有没有比较其他做法？",
+                "结果证据": "这个结果是如何验证的？和什么基线比较？",
+                "数据可信度": "这个数字是怎样统计或测量的？",
+                "个人贡献": "这部分哪些工作是你本人完成的？",
+                "局限与反思": "这页方案还有哪些局限或尚未验证的假设？",
+            }
+            prompt = templates.get(
+                focus, "请说明这一页的核心结论，以及它和项目目标的关系。"
+            )
+            return {
+                "question": f"你在第 {number} 页提到“{quote}”。{prompt}",
+                "followup_quote": "",
+                "requirement_quote": "",
+                "slide_number": number,
+                "presentation_quote": quote,
+                "focus_dimension": focus,
+            }
         if not history:
             return {
                 "question": sc["openers"][0],

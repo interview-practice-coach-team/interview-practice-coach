@@ -11,7 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.face_tracker import FaceStatsAccumulator, analyze_frame, available, summarize
+from core.face_tracker import (
+    FaceStatsAccumulator,
+    analyze_frame,
+    available,
+    preflight_message,
+    summarize,
+)
 
 
 def test_empty_input():
@@ -53,6 +59,34 @@ def test_summarize_empty():
     assert s["face_present_ratio"] == 0.0
 
 
+def test_away_timeline_metrics_and_preflight_copy():
+    acc = FaceStatsAccumulator(sample_interval=0.5)
+    for _ in range(4):
+        acc.update({"face_detected": True, "looking_at_camera": True, "head_down": False, "side_face": False})
+    for _ in range(4):
+        acc.update({"face_detected": False, "looking_at_camera": False})
+    for _ in range(2):
+        acc.update({"face_detected": True, "looking_at_camera": True, "head_down": False, "side_face": False})
+    s = acc.summary()
+    assert s["away_events"] == 1, s
+    assert s["longest_away_seconds"] == 2.0, s
+
+    assert "自检通过" in preflight_message({
+        "face_detected": True,
+        "preflight_ok": True,
+        "preflight_reason": "人脸位置和亮度合适",
+    })
+    assert "重新拍摄" in preflight_message({
+        "face_detected": False,
+        "reason": "未检测到人脸",
+    })
+    assert "光线偏暗" in preflight_message({
+        "face_detected": True,
+        "preflight_ok": False,
+        "preflight_reason": "光线偏暗",
+    })
+
+
 def test_face_landmarker_runtime():
     if not available():
         return
@@ -71,5 +105,6 @@ if __name__ == "__main__":
     test_accumulator_ratios()
     test_summarize_engine()
     test_summarize_empty()
+    test_away_timeline_metrics_and_preflight_copy()
     test_face_landmarker_runtime()
     print("FACE TRACKER TESTS PASSED")

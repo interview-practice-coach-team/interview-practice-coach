@@ -14,8 +14,10 @@ import time
 from difflib import SequenceMatcher
 from typing import Any
 
+from . import question_bank, scenes, timing
 from .components import component_summary
 from .llm import BaseInterviewer
+from .presentation import presentation_candidates, safe_presentation_question
 from .verification import (
     answer_is_too_short,
     answer_signal_count,
@@ -72,8 +74,16 @@ def new_session(
     job_description: str = "",
     experience_level: str = "",
     target_rounds: int | None = None,
+    presentation: dict | None = None,
+    defense_script: str = "",
+    time_limits: dict | None = None,
 ) -> dict:
     planned = max(2, min(10, int(target_rounds or min_rounds)))
+    limits = timing.normalize_limits(
+        bool((time_limits or {}).get("enabled", False)),
+        (time_limits or {}).get("thinking_seconds", 60),
+        (time_limits or {}).get("answer_seconds", 120),
+    )
     return {
         "session_id": _new_id(),
         "scene": scene,
@@ -90,6 +100,9 @@ def new_session(
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "provider": cfg.get("provider", "mock"),
         "model": cfg.get("model", "") or "mock",
+        "presentation": presentation,
+        "defense_script": str(defense_script or "")[:20000],
+        "time_limits": limits,
         "rounds": [],
         "call_log": [],
     }
@@ -104,6 +117,46 @@ def planned_round_count(record: dict, default: int = 4) -> int:
         return max(2, min(10, int(raw)))
     except (TypeError, ValueError):
         return max(2, min(10, int(default)))
+
+
+def timeout_turn(question: dict | str) -> dict:
+    question_text = question.get("question", "") if isinstance(question, dict) else str(question or "")
+    context = question if isinstance(question, dict) else {}
+    components = component_summary("")
+    for info in components.values():
+        info["present"] = False
+        info["evidence"] = []
+    return {
+        "question": question_text,
+        "answer": "",
+        "feedback": {
+            "answer_sufficiency": {
+                "status": "证据不足",
+                "note": "本题在限定时间内没有形成可评价的回答。",
+            },
+            "comments": {},
+            "experience": False,
+            "suggestion": "下次先用一句话给出结论，再补充一条依据；若时间将尽，优先完成核心观点。",
+        },
+        "checks": {
+            "answer_sufficiency_status_valid": True,
+            "answer_sufficient": False,
+        },
+        "components": components,
+        "retries": 0,
+        "issues": ["本题超时未完成"],
+        "answer_sufficient": False,
+        "timed_out": True,
+        "answer_mode": "",
+        "slide_number": context.get("slide_number"),
+        "presentation_quote": context.get("presentation_quote", ""),
+        "focus_dimension": context.get("focus_dimension", ""),
+        "presentation_focus_id": context.get("presentation_focus_id", ""),
+        "question_topic_id": context.get("question_topic_id", ""),
+        "question_bank_id": context.get("question_bank_id", ""),
+        "check": copy.deepcopy(context.get("check", {})),
+        "question_checks": copy.deepcopy(context.get("question_checks", context.get("check", {}))),
+    }
 
 
 def _new_id() -> str:
@@ -301,6 +354,11 @@ def _question_history_item(turn: dict) -> dict:
             name for name, info in components.items()
             if isinstance(info, dict) and not info.get("present")
         ],
+        "question_topic_id": turn.get("question_topic_id", ""),
+        "focus_dimension": turn.get("focus_dimension", ""),
+        "presentation_focus_id": turn.get("presentation_focus_id", ""),
+        "slide_number": turn.get("slide_number"),
+        "question_bank_id": turn.get("question_bank_id", ""),
     }
 
 
@@ -922,6 +980,30 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         if "answer" in t
     ]
     context = _job_context(record)
+    scene_name = record.get("scene", "")
+    scene_config = scenes.get_scene(scene_name)
+    policy = scene_config.get("question_policy", {})
+    if scene_name == "学生组织面试":
+        context["question_policy"] = policy
+        context["question_bank"] = question_bank.student_org_candidates(
+            record, limit=12
+        )
+    presentation_data = (
+        record.get("presentation")
+        if scene_name == "项目答辩"
+        and isinstance(record.get("presentation"), dict)
+        and record.get("presentation", {}).get("slides")
+        else None
+    )
+    if presentation_data:
+        context["question_policy"] = policy
+        context["presentation"] = {
+            "filename": presentation_data.get("filename", ""),
+            "slide_count": presentation_data.get("slide_count", 0),
+            "warnings": presentation_data.get("warnings", []),
+            "script_excerpt": str(record.get("defense_script") or "")[:4000],
+            "candidates": presentation_candidates(record, presentation_data)[:12],
+        }
     has_job_description = (
         bool(context["job_description"])
         and getattr(interviewer, "provider", "") != "mock"
@@ -959,6 +1041,12 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         messages: list[str] = []
         req_ok = None
         competency = None
+        slide_number = None
+        presentation_quote = ""
+        presentation_quote_ok = None
+        focus_dimension = str(
+            candidate.get("focus_dimension") or ""
+        ).strip()
         if has_job_description and competency_by_quote:
             competency = competency_by_quote.get(normalize_for_match(requirement))
             req_ok = competency is not None
@@ -993,11 +1081,96 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
                 follow_ok, follow_reason = verify_quote(follow, last_answer)
                 if not follow_ok:
                     messages.append(f"追问引用未通过核验（{follow_reason}）")
+        if presentation_data:
+            raw_slide = candidate.get("slide_number")
+            try:
+                slide_number = int(raw_slide)
+            except (TypeError, ValueError):
+                slide_number = None
+                messages.append("题目没有给出有效的 PPT 页码 slide_number")
+            presentation_quote = str(
+                candidate.get("presentation_quote") or ""
+            ).strip()
+            slide = next(
+                (
+                    item
+                    for item in presentation_data.get("slides", [])
+                    if item.get("slide_number") == slide_number
+                ),
+                None,
+            )
+            if slide is None:
+                presentation_quote_ok = False
+                if slide_number is not None:
+                    messages.append(f"PPT 中不存在第 {slide_number} 页")
+            else:
+                searchable = str(slide.get("searchable_text") or "")
+                presentation_quote_ok = bool(
+                    presentation_quote
+                    and presentation_quote in searchable
+                )
+                if not presentation_quote_ok:
+                    messages.append("presentation_quote 未在第对应页原文中找到")
+                allowed_dimensions = slide.get("focus_dimensions") or [
+                    "核心主张"
+                ]
+                if focus_dimension not in allowed_dimensions:
+                    messages.append(
+                        f"focus_dimension 必须是该页允许的关注方向：{'、'.join(allowed_dimensions)}"
+                    )
+                focus_id = (
+                    f"slide-{slide_number}:{focus_dimension}"
+                    if focus_dimension
+                    else ""
+                )
+                if focus_id:
+                    asked_focus = sum(
+                        1
+                        for turn in history
+                        if (
+                            turn.get("presentation_focus_id") == focus_id
+                            or (
+                                turn.get("slide_number") == slide_number
+                                and turn.get("focus_dimension") == focus_dimension
+                            )
+                        )
+                    )
+                    if asked_focus >= int(policy.get("max_per_focus", 2)):
+                        messages.append(
+                            f"同一关注点“{focus_dimension}”在该页已提问 {asked_focus} 次，必须切换页码或关注方向"
+                        )
         question_repeat = _question_repeats_history(question, history)
         if not question.strip():
             messages.append("题目内容为空")
         elif question_repeat:
             messages.append("题目与历史问题重复或过于相似")
+        topic_id = str(
+            candidate.get("topic_id")
+            or candidate.get("question_topic_id")
+            or ""
+        ).strip()
+        if scene_name == "学生组织面试":
+            normalized_question = normalize_for_match(question)
+            if any(
+                marker in normalized_question
+                for marker in (
+                    "自我介绍",
+                    "介绍自己",
+                    "介绍一下你自己",
+                    "介绍一下你",
+                )
+            ):
+                topic_id = "self_intro"
+            if topic_id:
+                asked_topic = sum(
+                    1
+                    for turn in history
+                    if turn.get("question_topic_id") == topic_id
+                )
+                if asked_topic >= int(policy.get("max_per_focus", 2)):
+                    messages.append(
+                        f"同一主题“{topic_id}”已提问 {asked_topic} 次，必须切换主题"
+                    )
         return {
             "question": question,
             "question_repeat": question_repeat,
@@ -1007,6 +1180,11 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             "competency": competency,
             "followup_quote_ok": follow_ok,
             "followup_quote_reason": follow_reason,
+            "topic_id": topic_id,
+            "focus_dimension": focus_dimension,
+            "slide_number": slide_number,
+            "presentation_quote": presentation_quote,
+            "presentation_quote_ok": presentation_quote_ok,
             "issues": messages,
         }
 
@@ -1033,6 +1211,18 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             corrections.append(
                 "question 必须与所有历史问题有明显区别，并针对本轮未解决的具体缺口"
             )
+        if any("同一主题" in text for text in evaluated["issues"]):
+            corrections.append(
+                "同一主题已经问过两次，必须从候选题库中选择新的 topic_id，不得继续追问该主题"
+            )
+        if any(
+            any(key in text for key in ("PPT", "presentation_quote", "focus_dimension", "同一关注点"))
+            for text in evaluated["issues"]
+        ):
+            corrections.append(
+                "必须从 presentation.candidates 中选择一个真实 slide_number 和原样 presentation_quote，"
+                "focus_dimension 必须属于该页允许方向；同一页码与关注点最多两次"
+            )
         if any("上一轮回答过短" in text for text in evaluated["issues"]):
             corrections.append(
                 "上一轮回答过短，followup_quote 留空；直接请用户补充具体情境和本人行动"
@@ -1052,6 +1242,12 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
     requirement_quote = evaluated["requirement_quote"]
     requirement_quote_ok = evaluated["requirement_quote_ok"]
     competency = evaluated["competency"]
+    topic_id = evaluated["topic_id"]
+    focus_dimension = evaluated["focus_dimension"]
+    slide_number = evaluated.get("slide_number")
+    presentation_quote = evaluated.get("presentation_quote", "")
+    presentation_quote_ok = evaluated.get("presentation_quote_ok")
+    question_bank_id = ""
     fallback_used = False
     fallback_reason = ""
     scheduling_failed = any(
@@ -1068,6 +1264,41 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
     last_answer_sufficient = bool(
         history and history[-1].get("answer_sufficient") is True
     )
+    presentation_failed = any(
+        any(
+            key in text
+            for key in (
+                "PPT",
+                "presentation_quote",
+                "focus_dimension",
+                "同一关注点",
+            )
+        )
+        for text in issues
+    )
+    presentation_recovery = bool(
+        presentation_data and (presentation_failed or followup_fallback_needed)
+    )
+    presentation_target = None
+    if presentation_recovery:
+        candidates = presentation_candidates(record, presentation_data)
+        if evaluated["question_repeat"] and history:
+            previous_focus = history[-1].get("presentation_focus_id", "")
+            presentation_target = next(
+                (
+                    item
+                    for item in candidates
+                    if item.get("focus_id") != previous_focus
+                ),
+                candidates[0] if candidates else None,
+            )
+        else:
+            presentation_target = candidates[0] if candidates else None
+    student_target = None
+    if scene_name == "学生组织面试" and any(
+        "同一主题" in text for text in issues
+    ):
+        student_target = question_bank.select_student_org_target(record)
     scheduler_target = None
     if (
         has_job_description
@@ -1079,7 +1310,50 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         )
     ):
         scheduler_target = uncovered_competencies[0]
-    if scheduler_target is not None:
+    if presentation_target is not None:
+        q, follow = safe_presentation_question(history, presentation_target)
+        slide_number = presentation_target["slide_number"]
+        presentation_quote = presentation_target["claim_quote"]
+        presentation_quote_ok = True
+        focus_dimension = presentation_target["focus_dimension"]
+        fallback_used = True
+        fallback_reason = (
+            f"模型题目未通过 PPT 页码与原句核验，已改用第 {slide_number} 页的"
+            f"“{focus_dimension}”安全题"
+        )
+        requirement_quote = ""
+        requirement_quote_ok = None
+        competency = None
+    elif student_target is not None:
+        q, follow = question_bank.safe_bank_question(student_target)
+        topic_id = student_target["topic_id"]
+        focus_dimension = student_target["focus"]
+        question_bank_id = student_target["id"]
+        fallback_used = True
+        fallback_reason = (
+            f"同一主题已达到两问，程序已切换到题库主题“{focus_dimension}”"
+        )
+        requirement_quote = ""
+        requirement_quote_ok = None
+        competency = None
+    elif presentation_recovery:
+        if history:
+            q, follow = _safe_pivot_question(history)
+        else:
+            q = "请再说明项目中最关键的一项决策，以及它的依据和局限。"
+            follow = ""
+        slide_number = None
+        presentation_quote = ""
+        presentation_quote_ok = None
+        focus_dimension = ""
+        fallback_used = True
+        fallback_reason = (
+            "PPT 候选题已用尽或题目重复，已改为通用答辩题，并清除页码依据"
+        )
+        requirement_quote = ""
+        requirement_quote_ok = None
+        competency = None
+    elif scheduler_target is not None:
         q, follow = _safe_job_question(history, scheduler_target)
         competency = scheduler_target
         requirement_quote = scheduler_target["requirement_quote"]
@@ -1129,10 +1403,26 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         competency = None
 
     question_unique = not _question_repeats_history(q, history)
+    presentation_focus_id = (
+        f"slide-{int(slide_number)}:{focus_dimension}"
+        if presentation_data and slide_number and focus_dimension
+        else ""
+    )
+    valid_slide_numbers = (
+        {item.get("slide_number") for item in presentation_data.get("slides", [])}
+        if presentation_data
+        else set()
+    )
     check: dict[str, Any] = {
         "followup_quote": follow,
         "question_unique": question_unique,
         "requirement_quote_ok": requirement_quote_ok if has_job_description else None,
+        "slide_number_valid": (
+            slide_number in valid_slide_numbers if presentation_data else None
+        ),
+        "presentation_quote_ok": (
+            presentation_quote_ok if presentation_data else None
+        ),
     }
     if history:
         if not history[-1].get("answer_sufficient", True) and not follow:
@@ -1184,6 +1474,12 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         "issues": issues,
         "fallback_used": fallback_used,
         "fallback_reason": fallback_reason,
+        "question_topic_id": topic_id,
+        "focus_dimension": focus_dimension,
+        "question_bank_id": question_bank_id,
+        "slide_number": slide_number,
+        "presentation_quote": presentation_quote,
+        "presentation_focus_id": presentation_focus_id,
     }
 
 
@@ -1332,6 +1628,14 @@ def build_summary(record: dict) -> dict:
         "top_missing": top,
         "job_coverage": coverage,
         "next_focus": next_focus,
+        "timing": timing.summarize(
+            record.get("rounds", []),
+            record.get("time_limits"),
+        ),
+        "blessing": scenes.blessing_for(
+            record.get("scene", ""),
+            record.get("session_id", ""),
+        ),
     }
 
 
