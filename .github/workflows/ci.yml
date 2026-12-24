@@ -46,6 +46,9 @@ jobs:
       - name: Run core tests
         run: python tests/test_core.py
 
+      - name: Run round-budget tests
+        run: python tests/test_round_budget.py
+
       - name: Run face-tracking logic tests
         run: python tests/test_face_tracker.py
 
@@ -54,6 +57,9 @@ jobs:
 
       - name: Run Streamlit app-flow tests
         run: python tests/test_app.py
+
+      - name: Run round-limit UI tests
+        run: python tests/test_round_limit_ui.py
 
       - name: Run account and cloud boundary tests
         run: python tests/test_accounts_cloud.py
@@ -66,3 +72,9 @@ jobs:
 
       - name: Run account and trend UI tests
         run: python tests/test_account_ui.py
+
+      - name: Run state-preservation UI tests
+        run: python tests/test_state_preservation.py
+
+      - name: Run privacy-copy UI tests
+        run: python tests/test_privacy_copy_ui.py

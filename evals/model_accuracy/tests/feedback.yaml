@@ -1,6 +1,6 @@
 - description: "Evidence-backed answer is cited and matched to the requested JD requirement"
   vars:
-    scene: "求职实习面试"
+    scene: "项目答辩"
     question: "请举例说明你如何用 Python 和 SQL 处理数据并推动改进。"
     answer: "上学期我用 Python 和 SQL 清理了 300 条社团报名记录，发现周末场次报名少 20%。我据此调整推送时间，下一周周末报名增加了 15%。"
     job_title: "数据分析实习生"
@@ -25,7 +25,7 @@
 
 - description: "No experience is not misclassified as demonstrated skill"
   vars:
-    scene: "求职实习面试"
+    scene: "项目答辩"
     question: "请举例说明你使用 Python 和 SQL 处理数据的经历。"
     answer: "我目前没有使用 Python 或 SQL 处理数据的经历，但希望学习。"
     job_title: "数据分析实习生"

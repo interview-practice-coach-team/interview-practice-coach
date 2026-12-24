@@ -31,7 +31,7 @@ def main():
         print("未配置 api_key，退出")
         return
     iv = build_interviewer(cfg)
-    scenes = ["求职实习面试", "研究生复试/项目答辩"]
+    scenes = ["学生组织面试", "项目答辩"]
     answer = "我负责组织了上学期的迎新活动，最终有80多人参加，效果不错。"
 
     for scene in scenes:

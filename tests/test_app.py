@@ -75,9 +75,10 @@ def main():
     next(field for field in at.text_input if field.label == "这次想练什么").set_value(
         "练习结构化表达"
     )
-    assert at.number_input[0].proto.min == 4, "界面必须至少完成四轮"
+    assert at.number_input[0].label == "训练轮数", at.number_input[0].label
+    assert at.number_input[0].proto.min == 2, "界面应允许设置两轮"
     at.number_input[0].set_value(4)
-    assert any(field.label == "招聘描述 / JD（可选）" for field in at.text_area)
+    assert not any(field.label == "招聘描述 / JD（可选）" for field in at.text_area)
     click(at, "开始训练")
     assert not at.exception, f"设置提交异常: {at.exception}"
     print("OK 设置完成，生成首题")
