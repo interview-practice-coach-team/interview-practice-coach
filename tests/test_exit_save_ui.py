@@ -47,9 +47,20 @@ def test_feedback_page_allows_early_exit_and_save():
     click(at, "提交回答")
     assert at.session_state["stage"] == "feedback"
 
-    button = next(item for item in at.button if item.label == "退出并保存")
-    assert not button.disabled
-    click(at, "退出并保存")
+    click(at, "退出训练")
+    assert at.session_state["stage"] == "exit_confirm"
+    titles = " ".join(item.value for item in at.title)
+    assert "退出本次训练" in titles, titles
+    info = " ".join(item.value for item in at.info)
+    assert "已完成 1/4 轮" in info, info
+    assert at.session_state["record"] is not None
+
+    click(at, "继续训练")
+    assert at.session_state["stage"] == "feedback"
+    assert len(at.session_state["record"]["rounds"]) == 1
+
+    click(at, "退出训练")
+    click(at, "保存并退出")
     assert not at.exception, at.exception
     assert at.session_state["stage"] == "done"
     rec = at.session_state["record"]
@@ -70,18 +81,45 @@ def test_answering_next_question_can_save_previous_progress():
     click(at, "下一题")
     assert at.session_state["stage"] == "answering"
     assert len(at.session_state["record"]["rounds"]) == 1
-    button = next(item for item in at.button if item.label == "退出并保存")
-    assert not button.disabled
-    click(at, "退出并保存")
+    click(at, "退出训练")
+    assert at.session_state["stage"] == "exit_confirm"
+    click(at, "保存并退出")
     assert at.session_state["stage"] == "done"
     assert at.session_state["record"]["ended_early"] is True
     assert len(at.session_state["record"]["rounds"]) == 1
     print("OK 下一题尚未作答时可保存此前进度")
 
 
+def test_exit_without_saving_discards_current_progress():
+    at = run_app()
+    click(at, "开始训练")
+    at.text_area[0].set_value("这一轮先正常提交。")
+    click(at, "提交回答")
+    click(at, "退出训练")
+    click(at, "不保存退出")
+    assert not at.exception, at.exception
+    assert at.session_state["stage"] == "setup"
+    assert at.session_state["record"] is None
+    print("OK 退出确认页可选择不保存并返回开始页")
+
+
+def test_exit_before_any_answer_disables_save_choice():
+    at = run_app()
+    click(at, "开始训练")
+    click(at, "退出训练")
+    assert at.session_state["stage"] == "exit_confirm"
+    save_button = next(item for item in at.button if item.label == "保存并退出")
+    assert save_button.disabled
+    assert any(item.label == "不保存退出" for item in at.button)
+    assert any(item.label == "继续训练" for item in at.button)
+    print("OK 尚未作答时不可保存但可退出或继续")
+
+
 def main():
     test_feedback_page_allows_early_exit_and_save()
     test_answering_next_question_can_save_previous_progress()
+    test_exit_without_saving_discards_current_progress()
+    test_exit_before_any_answer_disables_save_choice()
     print("\nEARLY EXIT SAVE UI TESTS PASSED")
 
 
