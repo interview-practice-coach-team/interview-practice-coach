@@ -250,7 +250,11 @@ def clear_user_llm_config() -> None:
 
 with st.sidebar.expander("AI API 设置", expanded=False):
     active_user_config = st.session_state.get("user_llm_config")
-    session_in_progress = st.session_state.get("stage") in ("answering", "feedback")
+    session_in_progress = st.session_state.get("stage") in (
+        "answering",
+        "feedback",
+        "exit_confirm",
+    )
     if session_in_progress:
         if isinstance(active_user_config, dict):
             st.success(
@@ -515,7 +519,7 @@ def _frame_desc(res: dict) -> str:
 
 
 def reset():
-    for key in ("record", "stage", "current_question", "current_turn", "error", "success_msg", "review_status", "voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio", "round_timer"):
+    for key in ("record", "stage", "current_question", "current_turn", "error", "success_msg", "review_status", "voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio", "round_timer", "exit_return_stage"):
         st.session_state[key] = None if key != "stage" else "setup"
     clear_face_reference()
 
@@ -523,7 +527,7 @@ def reset():
 def training_in_progress() -> bool:
     """当前是否存在尚未保存、正在问答中的训练。"""
     return (
-        st.session_state.get("stage") in ("answering", "feedback")
+        st.session_state.get("stage") in ("answering", "feedback", "exit_confirm")
         and isinstance(st.session_state.get("record"), dict)
     )
 
@@ -603,6 +607,15 @@ def save_training_progress(ended_early: bool = False) -> None:
         st.session_state.error = msg
         st.session_state.success_msg = None
         st.session_state.save_status = None
+    st.rerun()
+
+
+def request_exit_training() -> None:
+    current_stage = st.session_state.get("stage")
+    if current_stage in ("answering", "feedback"):
+        st.session_state.exit_return_stage = current_stage
+    st.session_state.stage = "exit_confirm"
+    st.session_state.error = None
     st.rerun()
 
 
@@ -1194,7 +1207,7 @@ elif st.session_state.stage in ("answering", "feedback"):
         )
         st.caption(
             "当前未保存训练只保留在本次页面会话；刷新会丢失，"
-            "完成计划轮数后可“结束并保存”，中途也可“退出并保存”已有进度。"
+            "完成计划轮数后可“结束并保存”，中途可先“退出训练”再选择保存或不保存。"
         )
         if rec.get("background"):
             st.caption(f"背景：{rec['background']}")
@@ -1209,13 +1222,13 @@ elif st.session_state.stage in ("answering", "feedback"):
             st.caption(
                 f"目标岗位：{rec['job_title']} · 经验阶段：{rec.get('experience_level') or '未指定'}"
             )
-        if st.session_state.stage == "answering" and done_rounds > 0:
+        if st.session_state.stage == "answering":
             if st.button(
-                "退出并保存",
+                "退出训练",
                 key="btn_exit_save_answering",
-                help="保存此前已完成的回答；当前尚未提交的题目不会算作一轮。",
+                help="退出后选择保存或不保存；当前尚未提交的题目不会算作一轮。",
             ):
-                save_training_progress(ended_early=True)
+                request_exit_training()
     if rec.get("job_competencies"):
         with st.expander("岗位能力地图 · 查看本次覆盖情况"):
             render_job_competency_map(interview.build_summary(rec)["job_coverage"])
@@ -1618,18 +1631,65 @@ elif st.session_state.stage in ("answering", "feedback"):
                 clear_face_reference()
                 st.rerun()
         with c2:
-            save_label = "结束并保存" if planned_reached else "退出并保存"
-            save_help = (
-                "保存全部计划轮次。"
-                if planned_reached
-                else "提前结束并保存已经完成的轮次；历史记录中可继续此训练。"
-            )
-            if st.button(
-                save_label,
-                key="btn_finish_or_exit_save",
-                help=save_help,
+            if planned_reached:
+                if st.button(
+                    "结束并保存",
+                    key="btn_finish_or_exit_save",
+                    help="保存全部计划轮次。",
+                ):
+                    save_training_progress(ended_early=False)
+            elif st.button(
+                "退出训练",
+                key="btn_exit_save_feedback",
+                help="退出后选择保存或不保存已经完成的轮次。",
             ):
-                save_training_progress(ended_early=not planned_reached)
+                request_exit_training()
+
+
+elif st.session_state.stage == "exit_confirm":
+    rec = st.session_state.get("record") or {}
+    completed = len([turn for turn in rec.get("rounds", []) if "answer" in turn])
+    planned = interview.planned_round_count(rec, int(cfg["min_rounds"]))
+    st.title("退出本次训练？")
+    st.caption("退出后可以选择保存已有进度或直接返回开始页。")
+    if st.session_state.get("error"):
+        st.error(st.session_state["error"])
+    if completed:
+        st.info(
+            f"已完成 {completed}/{planned} 轮。保存后可在侧栏“历史记录”中继续此训练；"
+            "当前尚未提交的作答不会计入。"
+        )
+    else:
+        st.warning("尚未完成任何回答，目前没有可保存的训练进度。")
+    save_col, discard_col, continue_col = st.columns(3)
+    with save_col:
+        if st.button(
+            "保存并退出",
+            type="primary",
+            use_container_width=True,
+            disabled=completed == 0,
+        ):
+            save_training_progress(ended_early=completed < planned)
+    with discard_col:
+        if st.button(
+            "不保存退出",
+            use_container_width=True,
+        ):
+            reset()
+            st.rerun()
+    with continue_col:
+        if st.button(
+            "继续训练",
+            use_container_width=True,
+        ):
+            return_stage = st.session_state.get("exit_return_stage")
+            st.session_state.stage = (
+                return_stage
+                if return_stage in ("answering", "feedback")
+                else "answering"
+            )
+            st.session_state.error = None
+            st.rerun()
 
 
 elif st.session_state.stage == "trend":
