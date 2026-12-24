@@ -3,8 +3,11 @@
     --auth-surface: #1f2421;
     --auth-border: #354039;
     --auth-text: #f3f7f3;
-    --auth-muted: #a7b2aa;
+    --auth-muted: #d1dbd5;
     --auth-accent: #c8f56a;
+    --auth-error-bg: #4b2029;
+    --auth-error-border: #ff96a0;
+    --auth-error-text: #fffaf8;
 }
 
 .stApp,
@@ -218,6 +221,7 @@ button[data-baseweb="tab"][aria-selected="true"] {
 [data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"],
 [data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"] * {
     color: var(--auth-muted) !important;
+    opacity: 1 !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input {
@@ -253,21 +257,71 @@ button[data-baseweb="tab"][aria-selected="true"] {
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input::placeholder {
     color: var(--auth-muted) !important;
-    -webkit-text-fill-color: var(--auth-muted);
+    -webkit-text-fill-color: var(--auth-muted) !important;
+    opacity: 1 !important;
 }
 
-/* Streamlit's default light alert text was being overridden by the global
-   auth paragraph color, producing a red box with unreadable content. */
+/* Keep every auth alert readable on the dark canvas, with a stronger red state
+   for form validation errors. */
 [data-testid="stAppViewContainer"] [data-testid="stAlert"] {
-    border: 1px solid #8b4b50 !important;
-    background: #3a2224 !important;
+    border: 1px solid #415048 !important;
+    border-radius: 12px !important;
+    background: #202622 !important;
+    color: #f3f7f3 !important;
 }
 
-[data-testid="stAppViewContainer"] [data-testid="stAlert"] p,
-[data-testid="stAppViewContainer"] [data-testid="stAlert"] li,
-[data-testid="stAppViewContainer"] [data-testid="stAlert"] span,
-[data-testid="stAppViewContainer"] [data-testid="stAlert"] div {
-    color: #ffe8e5 !important;
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContainer"] {
+    border-color: transparent !important;
+    background: transparent !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
+        [data-testid="stAlertContentError"]
+    ) {
+    border-color: var(--auth-error-border) !important;
+    background: var(--auth-error-bg) !important;
+    color: var(--auth-error-text) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContentError"],
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContentError"] p,
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContentError"] li,
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContentError"] span,
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContentError"] strong {
+    color: var(--auth-error-text) !important;
+    opacity: 1 !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]
+    [data-testid="stAlertContentError"] [data-testid="stIconMaterial"] {
+    color: #ffbdc3 !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
+        [data-testid="stAlertContentInfo"]
+    ) {
+    border-color: #4a7777 !important;
+    background: #1b2d2d !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
+        [data-testid="stAlertContentSuccess"]
+    ) {
+    border-color: #5b936c !important;
+    background: #1c3125 !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
+        [data-testid="stAlertContentWarning"]
+    ) {
+    border-color: #a97b3b !important;
+    background: #382b1c !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button,
