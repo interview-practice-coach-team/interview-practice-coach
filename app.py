@@ -588,6 +588,24 @@ def perform_logout() -> None:
     reset()
 
 
+def save_training_progress(ended_early: bool = False) -> None:
+    rec = st.session_state.get("record")
+    if not isinstance(rec, dict):
+        return
+    rec["ended_early"] = bool(ended_early)
+    ok, msg = record_store.save_record(rec)
+    if ok:
+        st.session_state.error = None
+        st.session_state.stage = "done"
+        st.session_state.success_msg = None
+        st.session_state.save_status = msg
+    else:
+        st.session_state.error = msg
+        st.session_state.success_msg = None
+        st.session_state.save_status = None
+    st.rerun()
+
+
 st.sidebar.title("面试陪练官")
 st.sidebar.caption("一个能追溯反馈依据的 AI 面试训练应用")
 st.sidebar.markdown(
@@ -1176,7 +1194,7 @@ elif st.session_state.stage in ("answering", "feedback"):
         )
         st.caption(
             "当前未保存训练只保留在本次页面会话；刷新会丢失，"
-            "完成后请点击“结束并保存”。"
+            "完成计划轮数后可“结束并保存”，中途也可“退出并保存”已有进度。"
         )
         if rec.get("background"):
             st.caption(f"背景：{rec['background']}")
@@ -1191,6 +1209,13 @@ elif st.session_state.stage in ("answering", "feedback"):
             st.caption(
                 f"目标岗位：{rec['job_title']} · 经验阶段：{rec.get('experience_level') or '未指定'}"
             )
+        if st.session_state.stage == "answering" and done_rounds > 0:
+            if st.button(
+                "退出并保存",
+                key="btn_exit_save_answering",
+                help="保存此前已完成的回答；当前尚未提交的题目不会算作一轮。",
+            ):
+                save_training_progress(ended_early=True)
     if rec.get("job_competencies"):
         with st.expander("岗位能力地图 · 查看本次覆盖情况"):
             render_job_competency_map(interview.build_summary(rec)["job_coverage"])
@@ -1593,20 +1618,18 @@ elif st.session_state.stage in ("answering", "feedback"):
                 clear_face_reference()
                 st.rerun()
         with c2:
-            if st.button("结束并保存", disabled=not planned_reached):
-                ok, msg = record_store.save_record(rec)
-                if ok:
-                    st.session_state.error = None
-                    st.session_state.stage = "done"
-                    st.session_state.success_msg = None
-                    st.session_state.save_status = msg
-                else:
-                    # 保存失败必须留在当前反馈页：回答、反馈和重答都还在内存中，
-                    # 用户可检查网络或登录状态后直接再次点击保存。
-                    st.session_state.error = msg
-                    st.session_state.success_msg = None
-                    st.session_state.save_status = None
-                st.rerun()
+            save_label = "结束并保存" if planned_reached else "退出并保存"
+            save_help = (
+                "保存全部计划轮次。"
+                if planned_reached
+                else "提前结束并保存已经完成的轮次；历史记录中可继续此训练。"
+            )
+            if st.button(
+                save_label,
+                key="btn_finish_or_exit_save",
+                help=save_help,
+            ):
+                save_training_progress(ended_early=not planned_reached)
 
 
 elif st.session_state.stage == "trend":
@@ -1690,6 +1713,12 @@ elif st.session_state.stage == "trend":
 elif st.session_state.stage == "done":
     rec = st.session_state.record
     st.title("本次训练已保存")
+    if rec.get("ended_early"):
+        planned = interview.planned_round_count(rec, int(cfg["min_rounds"]))
+        st.info(
+            f"提前结束：已完成 {len(rec.get('rounds', []))}/{planned} 轮。"
+            "已经保存，可在侧栏“历史记录”中继续此训练。"
+        )
     if CLOUD_ENABLED:
         st.success(f"云端记录已保存并通过读回校验：{rec['session_id']}")
     else:

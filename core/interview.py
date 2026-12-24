@@ -103,6 +103,7 @@ def new_session(
         "presentation": presentation,
         "defense_script": str(defense_script or "")[:20000],
         "time_limits": limits,
+        "ended_early": False,
         "rounds": [],
         "call_log": [],
     }

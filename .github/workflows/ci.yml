@@ -76,6 +76,9 @@ jobs:
       - name: Run round-limit UI tests
         run: python tests/test_round_limit_ui.py
 
+      - name: Run early-exit save UI tests
+        run: python tests/test_exit_save_ui.py
+
       - name: Run presentation upload UI tests
         run: python tests/test_presentation_ui.py
 
