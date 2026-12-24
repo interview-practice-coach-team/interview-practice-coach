@@ -351,6 +351,31 @@ mark {
     background-color: var(--ic-primary) !important;
 }
 
+[data-testid="stFileUploader"] button {
+    min-height: 44px;
+}
+
+/* iPad 竖屏（768/820）和接近尺寸的触控设备：保持 44—46px 触控目标。 */
+@media (min-width: 761px) and (max-width: 900px) {
+    [data-testid="stMainBlockContainer"] {
+        padding: 2rem 1.25rem 4rem;
+    }
+
+    .stButton > button,
+    .stFormSubmitButton > button,
+    .stDownloadButton > button,
+    [data-testid="stFileUploader"] button {
+        min-height: 46px;
+    }
+
+    [data-testid="stSelectbox"] button[aria-haspopup="listbox"],
+    [data-testid="stNumberInputStepDown"],
+    [data-testid="stNumberInputStepUp"] {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
+
 @media (max-width: 760px) {
     [data-testid="stMainBlockContainer"] {
         padding: 1.35rem 1rem 4rem;
