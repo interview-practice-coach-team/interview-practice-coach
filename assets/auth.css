@@ -70,14 +70,73 @@ label,
     caret-color: var(--auth-accent);
 }
 
+/* Browser autofill must look identical to a normal dark input. */
+[data-testid="stTextInputRootElement"] input:-webkit-autofill,
+[data-testid="stTextInputRootElement"] input:-webkit-autofill:hover,
+[data-testid="stTextInputRootElement"] input:-webkit-autofill:focus,
+[data-testid="stTextInputRootElement"] input:-webkit-autofill:active {
+    -webkit-text-fill-color: var(--auth-text) !important;
+    caret-color: var(--auth-accent) !important;
+    box-shadow: 0 0 0 1000px var(--auth-surface) inset !important;
+    transition: background-color 9999s ease-out 0s;
+}
+
 [data-testid="stTextInputRootElement"]:focus-within,
 [data-testid="stTextAreaRootElement"]:focus-within {
     border-color: var(--auth-accent);
     box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.12);
 }
 
+/* Streamlit's built-in password visibility button must stay visible on dark inputs. */
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Show password"],
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Hide password"] {
+    border: 0 !important;
+    border-radius: 8px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Show password"] [data-testid="stIconMaterial"],
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Hide password"] [data-testid="stIconMaterial"] {
+    color: var(--auth-text) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Show password"]:hover,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Hide password"]:hover,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Show password"]:focus-visible,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Hide password"]:focus-visible {
+    background: rgba(200, 245, 106, 0.1) !important;
+    color: var(--auth-accent) !important;
+    outline: 2px solid var(--auth-accent) !important;
+    outline-offset: 2px !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Show password"]:hover [data-testid="stIconMaterial"],
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Hide password"]:hover [data-testid="stIconMaterial"],
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Show password"]:focus-visible [data-testid="stIconMaterial"],
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
+    button[aria-label="Hide password"]:focus-visible [data-testid="stIconMaterial"] {
+    color: var(--auth-accent) !important;
+}
+
 [data-testid="stTextInputRootElement"] input:focus-visible,
-[data-testid="stTextAreaRootElement"] textarea:focus-visible,
+[data-testid="stTextAreaRootElement"] textarea:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
 button[data-baseweb="tab"]:focus-visible {
     outline: 2px solid var(--auth-accent);
     outline-offset: 2px;
@@ -167,9 +226,48 @@ button[data-baseweb="tab"][aria-selected="true"] {
     -webkit-text-fill-color: var(--auth-text);
 }
 
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:focus,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+/* Keep the opaque autofill background after the generic focus reset above. */
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill:hover,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill:focus,
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill:active {
+    -webkit-text-fill-color: var(--auth-text) !important;
+    caret-color: var(--auth-accent) !important;
+    background-color: var(--auth-surface) !important;
+    box-shadow: inset 0 0 0 1000px var(--auth-surface) !important;
+    transition: background-color 9999s ease-out 0s;
+}
+
+/* auth.css loads after brand.css: override the shared light focus ring and
+   keep exactly one ring on the outer input shell. */
+[data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]:focus-within {
+    border-color: var(--auth-accent) !important;
+    box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.16) !important;
+}
+
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input::placeholder {
     color: var(--auth-muted) !important;
     -webkit-text-fill-color: var(--auth-muted);
+}
+
+/* Streamlit's default light alert text was being overridden by the global
+   auth paragraph color, producing a red box with unreadable content. */
+[data-testid="stAppViewContainer"] [data-testid="stAlert"] {
+    border: 1px solid #8b4b50 !important;
+    background: #3a2224 !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stAlert"] p,
+[data-testid="stAppViewContainer"] [data-testid="stAlert"] li,
+[data-testid="stAppViewContainer"] [data-testid="stAlert"] span,
+[data-testid="stAppViewContainer"] [data-testid="stAlert"] div {
+    color: #ffe8e5 !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button,

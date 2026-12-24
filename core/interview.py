@@ -71,7 +71,9 @@ def new_session(
     job_title: str = "",
     job_description: str = "",
     experience_level: str = "",
+    target_rounds: int | None = None,
 ) -> dict:
+    planned = max(2, min(10, int(target_rounds or min_rounds)))
     return {
         "session_id": _new_id(),
         "scene": scene,
@@ -81,13 +83,27 @@ def new_session(
         "job_title": job_title.strip()[:160],
         "job_description": job_description.strip()[:8000],
         "experience_level": experience_level.strip(),
-        "min_rounds": min_rounds,
+        # min_rounds 是旧记录字段；新记录两处使用同一数值，其中
+        # target_rounds 表示本场计划总轮数，界面达到它后不再生成下一题。
+        "min_rounds": planned,
+        "target_rounds": planned,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "provider": cfg.get("provider", "mock"),
         "model": cfg.get("model", "") or "mock",
         "rounds": [],
         "call_log": [],
     }
+
+
+def planned_round_count(record: dict, default: int = 4) -> int:
+    """返回本场计划轮数，并兼容只有 min_rounds 的旧记录。"""
+    raw = record.get("target_rounds")
+    if raw in (None, ""):
+        raw = record.get("min_rounds", default)
+    try:
+        return max(2, min(10, int(raw)))
+    except (TypeError, ValueError):
+        return max(2, min(10, int(default)))
 
 
 def _new_id() -> str:
@@ -106,12 +122,17 @@ def _call_log_entry(kind: str, payload: dict, result: dict) -> dict:
 
 
 def _job_context(record: dict) -> dict:
+    planned = planned_round_count(record)
+    completed = len([turn for turn in record.get("rounds", []) if "answer" in turn])
     return {
         "job_title": record.get("job_title", ""),
         "experience_level": record.get("experience_level", ""),
         "job_description": record.get("job_description", "")[:8000],
         "job_competencies": _job_competencies(record),
         "job_coverage": _job_competency_coverage(record),
+        "planned_rounds": planned,
+        "completed_rounds": completed,
+        "remaining_rounds": max(0, planned - completed),
     }
 
 

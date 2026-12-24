@@ -306,7 +306,7 @@ def test_job_specific_interview_context():
     interviewer._chat_json = fake_chat
     description = "岗位职责：维护 Python 服务。任职要求：熟悉 Redis 缓存，并了解 MySQL。"
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练习岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -344,7 +344,7 @@ def test_job_specific_interview_context():
         + "\n【招聘描述依据】"
     )
     interviewer.generate_feedback(
-        "求职实习面试",
+        "项目答辩",
         question["question"],
         "我使用 Redis 缓存热点数据，降低了数据库读取压力。",
         extra_instruction=feedback_instruction,
@@ -353,7 +353,7 @@ def test_job_specific_interview_context():
     check("反馈提示包含用户提供的岗位资料", description in seen[-1][1])
 
     feedback = MockInterviewer().generate_feedback(
-        "求职实习面试",
+        "项目答辩",
         question["question"],
         "我使用 Redis 缓存热点数据，降低了数据库读取压力。",
     )
@@ -427,7 +427,7 @@ def test_job_competency_map():
     interviewer._chat_json = fake_chat
     description = "岗位职责：维护服务。任职要求：熟悉 Redis 缓存，并了解 MySQL。"
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练习岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -561,7 +561,7 @@ def test_job_evidence_chain():
 
     interviewer._chat_json = fake_chat
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练习岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -643,7 +643,7 @@ def test_short_answers_are_judged_by_interviewer():
 
     interviewer = CountingInterviewer()
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练习岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -669,9 +669,26 @@ def test_short_answers_are_judged_by_interviewer():
 
 def test_scenes():
     print("== 场景配置 ==")
-    check("至少三个场景", len(scenes.list_scenes()) >= 3, str(scenes.list_scenes()))
+    check(
+        "当前只保留学生组织面试和项目答辩",
+        scenes.list_scenes() == ["学生组织面试", "项目答辩"],
+        str(scenes.list_scenes()),
+    )
     sc = scenes.get_scene("学生组织面试")
     check("场景字段完整", all(k in sc for k in ("tone", "focus", "openers", "followups", "few_shot")))
+    defense = scenes.get_scene("项目答辩")
+    check("项目答辩使用项目语料", "项目" in defense["desc"] and "考研" not in defense["desc"], defense["desc"])
+    check("已移除求职与研究生复试场景", "求职实习面试" not in scenes.list_scenes() and "研究生复试/项目答辩" not in scenes.list_scenes())
+    check(
+        "旧项目答辩记录仍映射到项目答辩",
+        scenes.get_scene("研究生复试/项目答辩")["id"] == "project_defense",
+        scenes.get_scene("研究生复试/项目答辩")["id"],
+    )
+    check(
+        "旧求职记录只在兼容层保留",
+        scenes.get_scene("求职实习面试")["id"] == "legacy_job_intern",
+        scenes.get_scene("求职实习面试")["id"],
+    )
     check("未知场景回退默认", scenes.get_scene("不存在的场景")["id"] == scenes.get_scene(scenes.DEFAULT_SCENE)["id"])
     check("每类场景都有题库", all(scenes.get_scene(n)["openers"] for n in scenes.list_scenes()))
 
@@ -891,7 +908,7 @@ def test_job_scheduler_prioritizes_uncovered_requirement():
     print("== 岗位能力调度优先未覆盖项 ==")
     iv = CoveredRequirementInterviewer()
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -951,7 +968,7 @@ def _six_requirement_job_record():
         ("job-competency-6", "Git 协作", "能使用 Git 提交并整理变更"),
     ]
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -1128,7 +1145,7 @@ def test_safe_followup_fallback_clears_job_binding():
             }
 
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练岗位问题",
         {"provider": "openai_compat", "model": "test"},
@@ -1332,7 +1349,7 @@ def test_requirement_and_followup_failures_share_one_retry():
     print("== 追问与岗位依据联合重试 ==")
     iv = JointRequirementFollowupInterviewer()
     record = interview.new_session(
-        "求职实习面试",
+        "项目答辩",
         "候选人",
         "练岗位问题",
         {"provider": "openai_compat", "model": "test"},

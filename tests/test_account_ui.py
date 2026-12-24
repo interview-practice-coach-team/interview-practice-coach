@@ -72,7 +72,29 @@ def test_registration_validation_reports_all_problems_together():
     assert "4—24 位" in errors, errors
     assert "密码至少需要 8 位" in errors, errors
     assert "两次输入的密码不一致" in errors, errors
+    assert "请修改以下内容后重试" in errors, errors
     print("OK 注册表单一次提示全部校验问题")
+
+
+def test_auth_forms_use_expected_autocomplete_and_support_show_password():
+    at = run_with_config(
+        "[llm]\nprovider=mock\n[app]\ndata_dir=data\n"
+        "[supabase]\nurl=https://example.supabase.co\nanon_key=public-key\n"
+    )
+    fields = {field.label: field for field in at.text_input}
+    assert fields["用户名"].proto.autocomplete == "username"
+    assert fields["密码"].proto.autocomplete == "current-password"
+    assert fields["用户名（4—24 位字母、数字或下划线）"].proto.autocomplete == "username"
+    assert fields["设置密码（至少 8 位）"].proto.autocomplete == "new-password"
+    assert fields["确认密码"].proto.autocomplete == "new-password"
+
+    assert fields["密码"].proto.type == 1
+    assert fields["设置密码（至少 8 位）"].proto.type == 1
+    assert fields["确认密码"].proto.type == 1
+    assert not any(item.label == "显示密码" for item in at.toggle), (
+        "应使用密码框字段内的原生显示切换，不能增加会重跑并清空表单的全局开关"
+    )
+    print("OK 登录注册使用正确自动填充语义并保留字段内密码显示切换")
 
 
 def test_local_configuration_remains_offline_compatible():
@@ -147,6 +169,7 @@ def main():
     try:
         test_cloud_configuration_shows_account_gate_before_training()
         test_registration_validation_reports_all_problems_together()
+        test_auth_forms_use_expected_autocomplete_and_support_show_password()
         test_local_configuration_remains_offline_compatible()
         test_trend_page_reads_saved_records_and_shows_rates()
         test_save_failure_keeps_feedback_and_never_claims_saved()

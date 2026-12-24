@@ -38,51 +38,22 @@ SCENES: dict[str, dict] = {
             }
         ],
     },
-    "求职实习面试": {
-        "id": "job_intern",
-        "desc": "实习、校招、岗位面试",
-        "tone": "正式、直接，关注成果与数据",
-        "focus": "STAR 结构是否完整，是否有可量化的成果，是否说清个人职责",
-        "openers": [
-            "请简单介绍一下你自己。",
-            "说说你最有成就感的一段项目或实习经历。",
-        ],
-        "followups": [
-            "你刚才提到「{quote}」，当时你的具体职责和产出是什么？",
-            "关于「{quote}」，这个结果有数据可以说明吗？",
-        ],
-        "few_shot": [
-            {
-                "question": "说说你最有成就感的一段经历。",
-                "answer": "我在学生会负责过迎新活动。",
-                "feedback": {
-                    "comments": {
-                        "切题": {"kind": "strength", "text": "你给出了具体的迎新活动经历，回答有清楚的事实起点。", "quote": "我在学生会负责过迎新活动"},
-                        "理由": {"kind": "improvement", "text": "还没有说明你在活动中采取了哪些行动，补上个人做法能体现你的贡献。", "quote": "我在学生会负责过迎新活动"},
-                        "表达": {"kind": "improvement", "text": "还缺少活动结果，可以补充参与人数或实际影响。", "quote": "我在学生会负责过迎新活动"},
-                    },
-                    "experience": True,
-                    "suggestion": "用 STAR 结构：背景一句话、行动两三句、结果带数字。",
-                },
-            }
-        ],
-    },
-    "研究生复试/项目答辩": {
-        "id": "grad_defense",
-        "desc": "考研复试、课题与项目答辩",
+    "项目答辩": {
+        "id": "project_defense",
+        "desc": "课程项目、课题实践与项目汇报答辩",
         "tone": "严谨，追问逻辑和依据",
-        "focus": "回答是否有清晰逻辑、是否给出依据、是否诚实说明不确定处",
+        "focus": "项目目标是否清楚，个人职责、技术选择、验证结果与局限是否讲明白，是否诚实说明不确定处",
         "openers": [
-            "请介绍一下你本科期间印象最深的一个课程项目。",
-            "你为什么选择这个方向？",
+            "请用一分钟介绍你做过的一个课程项目或课题实践。",
+            "这个项目要解决的问题是什么，你在其中负责哪一部分？",
         ],
         "followups": [
-            "你刚才提到「{quote}」，能说说你当时的依据或方法吗？",
-            "关于「{quote}」，如果条件变化，你的结论还成立吗？",
+            "你刚才提到「{quote}」，当时为什么选择这个方案，依据是什么？",
+            "关于「{quote}」，你们怎样验证结果，哪些局限还需要说明？",
         ],
         "few_shot": [
             {
-                "question": "介绍一下你做过的一个课程项目。",
+                "question": "请介绍一个你参与过的课程项目。",
                 "answer": "我们做了一个图书管理系统。",
                 "feedback": {
                     "comments": {
@@ -98,10 +69,38 @@ SCENES: dict[str, dict] = {
     },
 }
 
+# 旧记录仍可继续训练，但这些名称不再进入开始页下拉列表。
+LEGACY_SCENE_ALIASES: dict[str, str] = {
+    "研究生复试/项目答辩": "项目答辩",
+}
+
+_LEGACY_SCENES: dict[str, dict] = {
+    "求职实习面试": {
+        "id": "legacy_job_intern",
+        "desc": "旧岗位面试记录兼容",
+        "tone": "正式、直接，关注成果与数据",
+        "focus": "STAR 结构是否完整，是否有可量化成果，是否说清个人职责",
+        "openers": [
+            "请简单介绍一下你自己。",
+            "说说你做过的一段项目或实践经历。",
+        ],
+        "followups": [
+            "你刚才提到「{quote}」，当时你的具体职责和产出是什么？",
+            "关于「{quote}」，这个结果有数据或事实可以说明吗？",
+        ],
+        "few_shot": [],
+    }
+}
+
 
 def list_scenes() -> list[str]:
     return list(SCENES.keys())
 
 
 def get_scene(name: str) -> dict:
-    return SCENES.get(name) or SCENES[DEFAULT_SCENE]
+    resolved = LEGACY_SCENE_ALIASES.get(name, name)
+    return (
+        SCENES.get(resolved)
+        or _LEGACY_SCENES.get(resolved)
+        or SCENES[DEFAULT_SCENE]
+    )

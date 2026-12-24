@@ -77,6 +77,8 @@ if "account_session" not in st.session_state:
     st.session_state.account_session = None
 if "auth_notice" not in st.session_state:
     st.session_state.auth_notice = None
+if "logout_confirmation_pending" not in st.session_state:
+    st.session_state.logout_confirmation_pending = False
 
 AUTH_SCREEN = (
     CLOUD_ENABLED and st.session_state.get("account_session") is None
@@ -124,25 +126,53 @@ def account_gate() -> None:
     login_tab, register_tab = st.tabs(["登录", "注册"])
     with login_tab:
         with st.form("login_form"):
-            identifier = st.text_input("用户名", key="login_username")
-            password = st.text_input("密码", type="password", key="login_password")
+            identifier = st.text_input(
+                "用户名",
+                key="login_username",
+                placeholder="4—24 位字母、数字或下划线；已有邮箱也可直接输入",
+                autocomplete="username",
+            )
+            password = st.text_input(
+                "密码",
+                type="password",
+                key="login_password",
+                placeholder="输入注册时设置的密码",
+                autocomplete="current-password",
+            )
             submitted = st.form_submit_button("登录", type="primary", use_container_width=True)
-        st.caption("账号为 4—24 位英文字母、数字或下划线，不区分大小写。已有邮箱账号也可直接输入邮箱。")
+        st.caption("用户名不区分大小写。浏览器若提示保存或填充密码，这是浏览器密码管理器，可直接忽略。")
         if submitted:
             try:
                 with st.spinner("正在登录…"):
                     session = auth.sign_in_identifier(identifier, password)
             except AuthError as exc:
-                st.error(str(exc))
+                st.error(f"登录失败：{exc}")
             else:
                 st.session_state.account_session = session
                 st.session_state.auth_notice = None
                 st.rerun()
     with register_tab:
         with st.form("register_form"):
-            new_username = st.text_input("用户名（4—24 位字母、数字或下划线）", key="register_username")
-            new_password = st.text_input("设置密码（至少 8 位）", type="password", key="register_password")
-            confirm_password = st.text_input("确认密码", type="password", key="register_confirm")
+            new_username = st.text_input(
+                "用户名（4—24 位字母、数字或下划线）",
+                key="register_username",
+                placeholder="例如：student_01",
+                autocomplete="username",
+            )
+            new_password = st.text_input(
+                "设置密码（至少 8 位）",
+                type="password",
+                key="register_password",
+                placeholder="至少 8 位",
+                autocomplete="new-password",
+            )
+            confirm_password = st.text_input(
+                "确认密码",
+                type="password",
+                key="register_confirm",
+                placeholder="再输入一次密码",
+                autocomplete="new-password",
+            )
             submitted = st.form_submit_button("注册", type="primary", use_container_width=True)
         if submitted:
             validation_errors = []
@@ -156,13 +186,16 @@ def account_gate() -> None:
             if new_password != confirm_password:
                 validation_errors.append("两次输入的密码不一致")
             if validation_errors:
-                st.error("；".join(validation_errors))
+                st.error(
+                    "请修改以下内容后重试：\n\n"
+                    + "\n".join(f"- {message}" for message in validation_errors)
+                )
             else:
                 try:
                     with st.spinner("正在创建账号…"):
                         result = auth.sign_up_username(new_username, new_password)
                 except AuthError as exc:
-                    st.error(str(exc))
+                    st.error(f"注册失败：{exc}")
                 else:
                     st.session_state.auth_notice = result.message
                     st.session_state.account_session = result.session
@@ -211,6 +244,18 @@ with st.sidebar.expander("AI API 设置", expanded=False):
         else:
             st.info("本场使用离线样例模式。")
         st.caption("为避免一场训练中途更换模型，训练进行时暂不修改 API 设置。")
+        active_record = st.session_state.get("record")
+        completed = len(
+            [
+                turn
+                for turn in (active_record or {}).get("rounds", [])
+                if "answer" in turn
+            ]
+        )
+        if completed:
+            st.caption(
+                f"本场已完成 {completed} 轮回答，展开或收起此设置不会清空进度。"
+            )
     elif isinstance(active_user_config, dict):
         active_provider = next(
             (
@@ -221,7 +266,12 @@ with st.sidebar.expander("AI API 设置", expanded=False):
             "OpenAI 兼容 API",
         )
         st.success(f"已连接个人 API · {active_provider} · {active_user_config.get('model', '')}")
-        st.caption("密钥保存在当前会话内存中，不写入训练记录或配置文件。")
+        st.caption(
+            "密钥保存在当前会话内存中，不写入训练记录或配置文件。"
+            "请求会由本站服务端临时转发给你选择的模型服务商；"
+            "应用不会主动保存或写入训练记录、配置文件。"
+            "建议使用单独且设置限额的密钥，并可随时在服务商后台撤销。"
+        )
         st.button(
             "清除个人 API 密钥",
             key="clear_user_llm_config",
@@ -235,6 +285,9 @@ with st.sidebar.expander("AI API 设置", expanded=False):
         st.caption(
             "连接测试会向所选服务商发送一条简短请求并可能产生少量费用。"
             "密钥只保存在本次会话内存，不会写入记录或配置文件。"
+            "请求会由本站服务端临时转发给你选择的模型服务商；"
+            "应用不会主动保存或写入训练记录、配置文件。"
+            "建议使用单独且设置限额的密钥，并可随时在服务商后台撤销。"
         )
         provider_names = list(API_PROVIDERS)
         default_provider = next(
@@ -393,7 +446,11 @@ def render_live_face_panel(epoch: int) -> None:
         media_stream_constraints={"video": True, "audio": False},
     )
     if ctx.video_processor is None:
-        st.caption("启动摄像头后，每秒采样约 3 帧；只保留统计指标，不保存视频或照片。")
+        st.caption(
+            "启动后约每秒采样 3 帧；照片和视频仅用于当前会话内存分析，"
+            "应用不将其保存为文件、训练记录或 Supabase，只保留聚合统计指标。"
+            "不启用摄像头也可以正常完成文字训练。"
+        )
         return
 
     stats = ctx.video_processor.snapshot()
@@ -405,7 +462,10 @@ def render_live_face_panel(epoch: int) -> None:
     )
     if stats.get("face_detector"):
         st.caption(f"当前人脸检测：{stats['face_detector']}")
-    st.caption("实时帧仅在内存中分析；提交回答时只保存聚合指标。")
+    st.caption(
+        "实时帧仅用于当前会话内存分析，应用不将其保存为文件、训练记录或 Supabase；"
+        "提交回答时只保存聚合指标。不启用摄像头也可以正常完成文字训练。"
+    )
 
 
 def _pct(ratio) -> str:
@@ -438,6 +498,26 @@ def reset():
     clear_face_reference()
 
 
+def training_in_progress() -> bool:
+    """当前是否存在尚未保存、正在问答中的训练。"""
+    return (
+        st.session_state.get("stage") in ("answering", "feedback")
+        and isinstance(st.session_state.get("record"), dict)
+    )
+
+
+def perform_logout() -> None:
+    account = st.session_state.get("account_session")
+    if account is not None:
+        SupabaseAuth(
+            str(cfg["supabase_url"]), str(cfg["supabase_anon_key"])
+        ).sign_out(account.access_token)
+    st.session_state.account_session = None
+    st.session_state.auth_notice = None
+    st.session_state.logout_confirmation_pending = False
+    reset()
+
+
 st.sidebar.title("面试陪练官")
 st.sidebar.caption("一个能追溯反馈依据的 AI 面试训练应用")
 st.sidebar.markdown(
@@ -449,12 +529,28 @@ st.sidebar.markdown(
 if CLOUD_ENABLED:
     account = st.session_state.get("account_session")
     st.sidebar.success(f"账号：{safe_account_label(account) if account else '已登录'}")
-    if st.sidebar.button("退出登录", key="btn_logout"):
-        if account is not None:
-            SupabaseAuth(str(cfg["supabase_url"]), str(cfg["supabase_anon_key"])).sign_out(account.access_token)
-        st.session_state.account_session = None
-        st.session_state.auth_notice = None
-        reset()
+    if st.session_state.get("logout_confirmation_pending"):
+        st.sidebar.warning("当前有尚未保存的训练。退出会放弃本场回答和反馈。")
+        if st.sidebar.button(
+            "确认退出并放弃训练",
+            key="btn_logout_confirm",
+            type="primary",
+            use_container_width=True,
+        ):
+            perform_logout()
+            st.rerun()
+        if st.sidebar.button(
+            "继续当前训练",
+            key="btn_logout_cancel",
+            use_container_width=True,
+        ):
+            st.session_state.logout_confirmation_pending = False
+            st.rerun()
+    elif st.sidebar.button("退出登录", key="btn_logout"):
+        if training_in_progress():
+            st.session_state.logout_confirmation_pending = True
+            st.rerun()
+        perform_logout()
         st.rerun()
 
 # 配置文件存在但读取失败（如 secrets.toml 带 BOM）时给出可见提示，
@@ -476,6 +572,7 @@ with st.sidebar.expander("调用证据（可核验）"):
 
 with st.sidebar.expander("历史记录"):
     history_error = None
+    navigation_locked = training_in_progress()
     try:
         records = record_store.list_records()
     except CloudStoreError as exc:
@@ -487,10 +584,17 @@ with st.sidebar.expander("历史记录"):
         st.caption("暂无历史记录")
     else:
         options = [f"{r['session_id']} · {r['scene']} · {r['rounds']}轮" for r in records[:20]]
-        choice = st.selectbox("选择一条记录", options, key="hist_choice")
+        if navigation_locked:
+            st.caption("当前有未保存训练；完成或保存前暂不能切换历史记录，避免覆盖进度。")
+        choice = st.selectbox(
+            "选择一条记录",
+            options,
+            key="hist_choice",
+            disabled=navigation_locked,
+        )
         picked = records[options.index(choice)]
         c_view, c_cont = st.columns(2)
-        if c_view.button("查看", key="btn_view"):
+        if c_view.button("查看", key="btn_view", disabled=navigation_locked):
             loaded, status = record_store.load_record(picked["path"])
             if loaded:
                 st.session_state.record = loaded
@@ -501,10 +605,24 @@ with st.sidebar.expander("历史记录"):
                 st.rerun()
             else:
                 st.session_state.error = f"读取失败：{status}"
-        if c_cont.button("继续此训练", key="btn_cont"):
+        if c_cont.button("继续此训练", key="btn_cont", disabled=navigation_locked):
             loaded, status = record_store.load_record(picked["path"])
             if loaded:
                 st.session_state.record = loaded
+                planned = interview.planned_round_count(
+                    loaded, int(cfg["min_rounds"])
+                )
+                completed = len(
+                    [turn for turn in loaded.get("rounds", []) if "answer" in turn]
+                )
+                if completed >= planned:
+                    st.session_state.stage = "review"
+                    st.session_state.review_status = "计划轮数已完成"
+                    st.session_state.success_msg = (
+                        f"这条记录已完成计划 {planned} 轮，可查看，不会继续生成题目"
+                    )
+                    st.session_state.error = None
+                    st.rerun()
                 try:
                     with st.spinner("正在准备下一题…"):
                         if (
@@ -524,7 +642,12 @@ with st.sidebar.expander("历史记录"):
             else:
                 st.session_state.error = f"读取失败：{status}"
 
-if st.sidebar.button("查看训练趋势", key="btn_trend"):
+if st.sidebar.button(
+    "查看训练趋势",
+    key="btn_trend",
+    disabled=training_in_progress(),
+    help="当前训练尚未保存时，请先结束并保存，避免切换页面覆盖进度。",
+):
     st.session_state.stage = "trend"
     st.session_state.error = None
     st.rerun()
@@ -806,7 +929,7 @@ def render_summary(rec: dict):
 
 if st.session_state.stage == "setup":
     st.title("开始一次面试训练")
-    st.caption("选择面试场景和练习重点；岗位 JD、背景资料与口头回答都可以按需使用。")
+    st.caption("选择面试场景和练习重点；背景资料与口头回答都可以按需使用。")
     if st.button(
         "查看训练趋势",
         key="main_trend_setup",
@@ -824,37 +947,15 @@ if st.session_state.stage == "setup":
             role = st.text_input("你的角色", value="候选人")
             goal = st.text_input("这次想练什么", value="练习用具体事例回答问题，而不是空泛表态")
             background = st.text_input("必要背景（可选）", value="", placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员")
-            with st.expander("岗位 / JD 增强（可选）", expanded=False):
-                job_title = st.text_input(
-                    "目标岗位（可选）",
-                    value="",
-                    placeholder="例如：Python 后端实习生",
-                    max_chars=160,
-                )
-                experience_level = st.selectbox(
-                    "目标经验阶段",
-                    ["不指定", "应届 / 实习", "初级（1–3 年）", "中高级（3 年以上）"],
-                )
-                job_description = st.text_area(
-                    "招聘描述 / JD（可选）",
-                    value="",
-                    height=120,
-                    placeholder="粘贴岗位职责和任职要求；建议删除公司联系人、邮箱等个人信息。",
-                    max_chars=8000,
-                )
-                st.caption(
-                    "真实 AI 会根据 JD 建立能力地图并在总结中显示覆盖情况。岗位资料会发送给模型服务，"
-                    "请勿粘贴联系方式等敏感信息。"
-                )
             st.markdown("#### 02 · 回答方式")
             input_mode = st.radio("回答方式", ["文字输入", "口头回答"], horizontal=True)
-            default_rounds = min(10, max(4, int(cfg["min_rounds"])))
-            min_rounds = st.number_input(
-                "最少问答轮数",
-                min_value=4,
+            default_rounds = min(10, max(2, int(cfg["min_rounds"])))
+            planned_rounds = st.number_input(
+                "训练轮数",
+                min_value=2,
                 max_value=10,
                 value=default_rounds,
-                help="至少完成 4 轮，确保追问、反馈和对比都有足够上下文。",
+                help="达到设置的计划轮数后不再生成下一题，并开放“结束并保存”。",
             )
             submitted = st.form_submit_button("开始训练", type="primary", use_container_width=True)
     if submitted:
@@ -866,18 +967,12 @@ if st.session_state.stage == "setup":
             role,
             goal,
             cfg,
-            int(min_rounds),
+            int(planned_rounds),
             background,
-            job_title=job_title,
-            job_description=job_description,
-            experience_level="" if experience_level == "不指定" else experience_level,
         )
         st.session_state.record["input_mode"] = input_mode
         try:
-            with st.spinner("正在分析岗位要求并生成第一题…"):
-                interview.extract_job_competencies(
-                    interviewer, st.session_state.record
-                )
+            with st.spinner("正在准备第一题…"):
                 st.session_state.current_question = interview.generate_next_question(interviewer, st.session_state.record)
         except LLMError as exc:
             st.session_state.error = f"准备训练失败：{exc}"
@@ -894,7 +989,9 @@ elif st.session_state.stage in ("answering", "feedback"):
     q = st.session_state.current_question
     st.title(rec["scene"])
     done_rounds = len([t for t in rec["rounds"] if "answer" in t])
-    required_rounds = max(4, int(rec.get("min_rounds", cfg["min_rounds"])))
+    required_rounds = interview.planned_round_count(
+        rec, int(cfg["min_rounds"])
+    )
     with st.container(border=True):
         st.caption(f"角色：{rec['role']} · 练习目标：{rec['goal']}")
         st.progress(
@@ -918,6 +1015,19 @@ elif st.session_state.stage in ("answering", "feedback"):
         st.error(st.session_state.error)
     if st.session_state.success_msg:
         st.success(st.session_state.success_msg)
+    completed_turns = [
+        turn for turn in rec.get("rounds", []) if "answer" in turn
+    ]
+    if completed_turns:
+        with st.expander(
+            f"已完成回答（{len(completed_turns)} 轮）· 查看进度",
+            expanded=False,
+        ):
+            for index, turn in enumerate(completed_turns, 1):
+                st.markdown(f"**第 {index} 轮**")
+                st.caption(f"问题：{turn.get('question', '')}")
+                st.markdown("**你的回答**")
+                st.write(turn.get("answer", ""))
 
     round_label = done_rounds if st.session_state.stage == "feedback" else done_rounds + 1
     phase_label = "本轮反馈" if st.session_state.stage == "feedback" else "面试官提问"
@@ -962,7 +1072,11 @@ elif st.session_state.stage in ("answering", "feedback"):
             if sampling_mode == "连续摄像头":
                 render_live_face_panel(st.session_state.face_live_epoch)
             else:
-                st.caption("可连续拍多张，程序聚合成行为占比；只记录指标，不保存照片。")
+                st.caption(
+                    "照片仅用于当前会话内存分析，应用不将其保存为文件、训练记录或 Supabase；"
+                    "程序只聚合行为占比。请不要拍摄证件等敏感内容；"
+                    "不启用摄像头也可以正常完成文字训练。"
+                )
                 photo = st.camera_input("拍一张参考照", key="face_shot")
                 if photo is not None:
                     res = face_tracker.analyze_frame(photo.getvalue())
@@ -1179,9 +1293,16 @@ elif st.session_state.stage in ("answering", "feedback"):
                         })
 
         done_rounds = len([t for t in rec["rounds"] if "answer" in t])
+        planned_reached = done_rounds >= required_rounds
+        if planned_reached:
+            st.info(
+                f"已达到计划轮数（{done_rounds}/{required_rounds}）。"
+                "本轮仍可查看反馈或重答，但不会继续生成下一题；"
+                "请点击“结束并保存”。"
+            )
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("下一题"):
+            if not planned_reached and st.button("下一题"):
                 try:
                     with st.spinner("正在生成下一题…"):
                         st.session_state.current_question = interview.generate_next_question(interviewer, rec)
@@ -1195,7 +1316,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                 clear_face_reference()
                 st.rerun()
         with c2:
-            if st.button("结束并保存", disabled=done_rounds < int(rec.get("min_rounds", cfg["min_rounds"]))):
+            if st.button("结束并保存", disabled=not planned_reached):
                 ok, msg = record_store.save_record(rec)
                 if ok:
                     st.session_state.error = None
@@ -1318,6 +1439,11 @@ elif st.session_state.stage == "review":
     rec = st.session_state.record
     st.title("历史记录查看")
     st.caption(f"读取状态：{st.session_state.get('review_status') or 'ok'} · 场景：{rec['scene']} · 轮次：{len(rec['rounds'])}")
+    review_planned = interview.planned_round_count(rec, int(cfg["min_rounds"]))
+    review_completed = len(
+        [turn for turn in rec.get("rounds", []) if "answer" in turn]
+    )
+    review_plan_complete = review_completed >= review_planned
     if st.session_state.error:
         st.error(st.session_state.error)
     for i, t in enumerate(rec["rounds"], 1):
@@ -1349,7 +1475,7 @@ elif st.session_state.stage == "review":
             reset()
             st.rerun()
     with c2:
-        if st.button("继续此训练"):
+        if st.button("继续此训练", disabled=review_plan_complete):
             try:
                 with st.spinner("正在准备下一题…"):
                     if (
@@ -1369,3 +1495,8 @@ elif st.session_state.stage == "review":
             except LLMError as exc:
                 st.session_state.error = f"继续训练失败：{exc}"
                 st.rerun()
+        if review_plan_complete:
+            st.caption(
+                f"本记录已完成计划 {review_planned} 轮，不能继续追加题目；"
+                "如需再练，请返回开始页新建训练。"
+            )
