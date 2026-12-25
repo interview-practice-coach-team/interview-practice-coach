@@ -1,20 +1,34 @@
 :root {
-    --auth-bg: #171a18;
-    --auth-surface: #1f2421;
-    --auth-border: #354039;
-    --auth-text: #f3f7f3;
-    --auth-muted: #d1dbd5;
-    --auth-accent: #c8f56a;
-    --auth-error-bg: #4b2029;
-    --auth-error-border: #ff96a0;
-    --auth-error-text: #fffaf8;
+    --bg-page: #0F1614;
+    --bg-surface: #18221F;
+    --bg-elevated: #1E2B27;
+    --text-primary: #F2F6F4;
+    --text-secondary: #B3C2BC;
+    --accent: #8AD8B4;
+    --accent-ink: #08251C;
+    --accent-bright: #A9F0D4;
+    --border-control: #637A72;
+    --focus-ring: #A9F0D4;
+    --color-error: #FF9C94;
+    --color-error-surface: #4B2029;
+    --color-error-text: #FFFAF8;
+    --surface-info: #182B28;
+    --border-info: #4F7F79;
+    --surface-success: #193128;
+    --border-success: #58946F;
+    --surface-warning: #362B1D;
+    --border-warning: #A67C42;
+    --top-glow: rgba(138, 216, 180, 0.08);
+    --focus-glow: rgba(169, 240, 212, 0.18);
+    --accent-soft: rgba(169, 240, 212, 0.1);
+    --logo-shadow: rgba(138, 216, 180, 0.14);
 }
 
 .stApp,
 [data-testid="stAppViewContainer"] {
     background:
-        radial-gradient(circle at 50% -10%, rgba(200, 245, 106, 0.08), transparent 38%),
-        var(--auth-bg);
+        radial-gradient(circle at 50% -10%, var(--top-glow), transparent 38%),
+        var(--bg-page);
 }
 
 [data-testid="stHeader"] {
@@ -23,13 +37,13 @@
 }
 
 [data-testid="stMainBlockContainer"] {
-    max-width: 430px !important;
+    max-width: 420px !important;
     padding-top: min(9vh, 5.5rem) !important;
 }
 
 h1 {
     margin-bottom: 0.2rem;
-    color: var(--auth-text) !important;
+    color: var(--text-primary) !important;
     text-align: center;
     font-size: clamp(1.9rem, 4vw, 2.15rem) !important;
     letter-spacing: -0.01em;
@@ -37,7 +51,7 @@ h1 {
 
 [data-testid="stCaptionContainer"],
 [data-testid="stMarkdownContainer"] p {
-    color: var(--auth-muted);
+    color: var(--text-secondary);
 }
 
 [data-testid="stCaptionContainer"] {
@@ -54,23 +68,24 @@ h1 {
 
 label,
 [data-testid="stWidgetLabel"] p {
-    color: var(--auth-text) !important;
+    color: var(--text-primary) !important;
     font-weight: 600;
 }
 
 [data-testid="stTextInputRootElement"],
 [data-testid="stTextAreaRootElement"] {
     min-height: 48px;
-    border: 1px solid var(--auth-border);
+    border: 1px solid var(--border-control);
     border-radius: 10px;
-    background: var(--auth-surface) !important;
+    background: var(--bg-surface) !important;
 }
 
 [data-testid="stTextInputRootElement"] input,
 [data-testid="stTextAreaRootElement"] textarea {
-    color: var(--auth-text) !important;
-    -webkit-text-fill-color: var(--auth-text);
-    caret-color: var(--auth-accent);
+    color: var(--text-primary) !important;
+    -webkit-text-fill-color: var(--text-primary);
+    caret-color: var(--accent);
+    font-size: 1rem;
 }
 
 /* Browser autofill must look identical to a normal dark input. */
@@ -78,16 +93,16 @@ label,
 [data-testid="stTextInputRootElement"] input:-webkit-autofill:hover,
 [data-testid="stTextInputRootElement"] input:-webkit-autofill:focus,
 [data-testid="stTextInputRootElement"] input:-webkit-autofill:active {
-    -webkit-text-fill-color: var(--auth-text) !important;
-    caret-color: var(--auth-accent) !important;
-    box-shadow: 0 0 0 1000px var(--auth-surface) inset !important;
+    -webkit-text-fill-color: var(--text-primary) !important;
+    caret-color: var(--accent) !important;
+    box-shadow: 0 0 0 1000px var(--bg-surface) inset !important;
     transition: background-color 9999s ease-out 0s;
 }
 
 [data-testid="stTextInputRootElement"]:focus-within,
 [data-testid="stTextAreaRootElement"]:focus-within {
-    border-color: var(--auth-accent);
-    box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.12);
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 3px var(--focus-glow);
 }
 
 /* Streamlit's built-in password visibility button must stay visible on dark inputs. */
@@ -99,14 +114,14 @@ label,
     border-radius: 8px !important;
     background: transparent !important;
     box-shadow: none !important;
-    color: var(--auth-text) !important;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Show password"] [data-testid="stIconMaterial"],
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Hide password"] [data-testid="stIconMaterial"] {
-    color: var(--auth-text) !important;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
@@ -117,9 +132,9 @@ label,
     button[aria-label="Show password"]:focus-visible,
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Hide password"]:focus-visible {
-    background: rgba(200, 245, 106, 0.1) !important;
-    color: var(--auth-accent) !important;
-    outline: 2px solid var(--auth-accent) !important;
+    background: var(--accent-soft) !important;
+    color: var(--accent-bright) !important;
+    outline: 2px solid var(--focus-ring) !important;
     outline-offset: 2px !important;
 }
 
@@ -131,7 +146,7 @@ label,
     button[aria-label="Show password"]:focus-visible [data-testid="stIconMaterial"],
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Hide password"]:focus-visible [data-testid="stIconMaterial"] {
-    color: var(--auth-accent) !important;
+    color: var(--accent-bright) !important;
 }
 
 [data-testid="stTextInputRootElement"] input:focus-visible,
@@ -141,38 +156,53 @@ label,
 }
 
 button[data-baseweb="tab"]:focus-visible {
-    outline: 2px solid var(--auth-accent);
+    outline: 3px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
 button[data-baseweb="tab"] {
-    color: var(--auth-muted);
+    color: var(--text-secondary);
+    font-size: 1rem;
     font-weight: 650;
 }
 
 button[data-baseweb="tab"][aria-selected="true"] {
-    color: var(--auth-accent);
+    color: var(--accent);
 }
 
 [data-baseweb="tab-highlight"] {
-    background: var(--auth-accent);
+    background: var(--accent);
 }
 
 [data-testid="stFormSubmitButton"] button {
     width: 100%;
     min-height: 48px;
-    border: 1px solid var(--auth-accent);
+    border: 1px solid var(--accent);
     border-radius: 10px;
-    background: var(--auth-accent);
-    color: #111810;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 1rem;
     font-weight: 750;
     box-shadow: none;
+    transition:
+        background-color 160ms ease,
+        border-color 160ms ease,
+        transform 120ms ease;
 }
 
 [data-testid="stFormSubmitButton"] button:hover {
-    background: #d6ff7d;
-    border-color: #d6ff7d;
-    color: #111810;
+    background: var(--accent-bright);
+    border-color: var(--accent-bright);
+    color: var(--accent-ink);
+}
+
+[data-testid="stFormSubmitButton"] button:active {
+    transform: translateY(1px);
+}
+
+[data-testid="stFormSubmitButton"] button:focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 3px;
 }
 
 [data-testid="stAlert"] {
@@ -186,11 +216,11 @@ button[data-baseweb="tab"][aria-selected="true"] {
     margin: 0 auto 1.25rem;
     place-items: center;
     border-radius: 24px;
-    background: var(--auth-accent);
-    color: #111810;
+    background: var(--accent-bright);
+    color: var(--accent-ink);
     font-size: 2rem;
     font-weight: 850;
-    box-shadow: 0 16px 45px rgba(200, 245, 106, 0.14);
+    box-shadow: 0 16px 45px var(--logo-shadow);
     transform: rotate(-4deg);
 }
 
@@ -201,13 +231,13 @@ button[data-baseweb="tab"][aria-selected="true"] {
 /* Auth runs after the shared light theme. */
 [data-testid="stAppViewContainer"] {
     background:
-        radial-gradient(circle at 50% -10%, rgba(200, 245, 106, 0.08), transparent 38%),
-        var(--auth-bg) !important;
-    color: var(--auth-text) !important;
+        radial-gradient(circle at 50% -10%, var(--top-glow), transparent 38%),
+        var(--bg-page) !important;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stAppViewContainer"] h1 {
-    color: var(--auth-text) !important;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stAppViewContainer"] .stMarkdown,
@@ -215,19 +245,19 @@ button[data-baseweb="tab"][aria-selected="true"] {
 [data-testid="stAppViewContainer"] p,
 [data-testid="stAppViewContainer"] label,
 [data-testid="stAppViewContainer"] [data-testid="stWidgetLabel"] p {
-    color: var(--auth-text) !important;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"],
 [data-testid="stAppViewContainer"] [data-testid="stCaptionContainer"] * {
-    color: var(--auth-muted) !important;
+    color: var(--text-secondary) !important;
     opacity: 1 !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input {
     background: transparent !important;
-    color: var(--auth-text) !important;
-    -webkit-text-fill-color: var(--auth-text);
+    color: var(--text-primary) !important;
+    -webkit-text-fill-color: var(--text-primary);
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:focus,
@@ -241,33 +271,33 @@ button[data-baseweb="tab"][aria-selected="true"] {
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill:hover,
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill:focus,
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input:-webkit-autofill:active {
-    -webkit-text-fill-color: var(--auth-text) !important;
-    caret-color: var(--auth-accent) !important;
-    background-color: var(--auth-surface) !important;
-    box-shadow: inset 0 0 0 1000px var(--auth-surface) !important;
+    -webkit-text-fill-color: var(--text-primary) !important;
+    caret-color: var(--accent) !important;
+    background-color: var(--bg-surface) !important;
+    box-shadow: inset 0 0 0 1000px var(--bg-surface) !important;
     transition: background-color 9999s ease-out 0s;
 }
 
 /* auth.css loads after brand.css: override the shared light focus ring and
    keep exactly one ring on the outer input shell. */
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]:focus-within {
-    border-color: var(--auth-accent) !important;
-    box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.16) !important;
+    border-color: var(--focus-ring) !important;
+    box-shadow: 0 0 0 3px var(--focus-glow) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"] input::placeholder {
-    color: var(--auth-muted) !important;
-    -webkit-text-fill-color: var(--auth-muted) !important;
+    color: var(--text-secondary) !important;
+    -webkit-text-fill-color: var(--text-secondary) !important;
     opacity: 1 !important;
 }
 
 /* Keep every auth alert readable on the dark canvas, with a stronger red state
    for form validation errors. */
 [data-testid="stAppViewContainer"] [data-testid="stAlert"] {
-    border: 1px solid #415048 !important;
+    border: 1px solid var(--border-control) !important;
     border-radius: 12px !important;
-    background: #202622 !important;
-    color: #f3f7f3 !important;
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]
@@ -279,9 +309,9 @@ button[data-baseweb="tab"][aria-selected="true"] {
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
         [data-testid="stAlertContentError"]
     ) {
-    border-color: var(--auth-error-border) !important;
-    background: var(--auth-error-bg) !important;
-    color: var(--auth-error-text) !important;
+    border-color: var(--color-error) !important;
+    background: var(--color-error-surface) !important;
+    color: var(--color-error-text) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]
@@ -294,54 +324,60 @@ button[data-baseweb="tab"][aria-selected="true"] {
     [data-testid="stAlertContentError"] span,
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]
     [data-testid="stAlertContentError"] strong {
-    color: var(--auth-error-text) !important;
+    color: var(--color-error-text) !important;
     opacity: 1 !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]
     [data-testid="stAlertContentError"] [data-testid="stIconMaterial"] {
-    color: #ffbdc3 !important;
+    color: var(--color-error) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
         [data-testid="stAlertContentInfo"]
     ) {
-    border-color: #4a7777 !important;
-    background: #1b2d2d !important;
+    border-color: var(--border-info) !important;
+    background: var(--surface-info) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
         [data-testid="stAlertContentSuccess"]
     ) {
-    border-color: #5b936c !important;
-    background: #1c3125 !important;
+    border-color: var(--border-success) !important;
+    background: var(--surface-success) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stAlert"]:has(
         [data-testid="stAlertContentWarning"]
     ) {
-    border-color: #a97b3b !important;
-    background: #382b1c !important;
+    border-color: var(--border-warning) !important;
+    background: var(--surface-warning) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button,
 [data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"] {
-    background: var(--auth-accent) !important;
-    border-color: var(--auth-accent) !important;
-    color: #111810 !important;
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    color: var(--accent-ink) !important;
+}
+
+[data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button:hover,
+[data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"]:hover {
+    background: var(--accent-bright) !important;
+    border-color: var(--accent-bright) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button *,
 [data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"] * {
-    color: #111810 !important;
+    color: var(--accent-ink) !important;
 }
 
 [data-testid="stAppViewContainer"] button[data-baseweb="tab"] {
-    color: var(--auth-muted) !important;
+    color: var(--text-secondary) !important;
 }
 
 [data-testid="stAppViewContainer"] button[data-baseweb="tab"][aria-selected="true"] {
-    color: var(--auth-accent) !important;
+    color: var(--accent) !important;
 }
 
 @media (max-width: 560px) {

@@ -1,4 +1,4 @@
-"""面试陪练官 —— Streamlit 入口。
+"""面镜 —— AI 面试陪练与复盘 Streamlit 入口。
 
 启动：streamlit run app.py
 """
@@ -49,7 +49,7 @@ from core.verification import (
 )
 
 st.set_page_config(
-    page_title="面试陪练官",
+    page_title="面镜 · AI 面试陪练与复盘",
     layout="wide",
     initial_sidebar_state="auto",
 )
@@ -117,7 +117,8 @@ def access_gate() -> None:
     if not code or st.session_state.get("authed"):
         return
     st.markdown('<div class="brand-mark"><span>面</span></div>', unsafe_allow_html=True)
-    st.title("面试陪练官")
+    st.title("面镜")
+    st.caption("AI 面试陪练与复盘")
     st.caption("本次训练通过共享链接访问，请输入访问码。")
     typed = st.text_input("访问码", type="password", key="access_code_input")
     if st.button("进入", type="primary", use_container_width=True):
@@ -134,8 +135,8 @@ def account_gate() -> None:
     if st.session_state.get("account_session") is not None:
         return
     st.markdown('<div class="brand-mark"><span>面</span></div>', unsafe_allow_html=True)
-    st.title("登录面试陪练官")
-    st.caption("登录后，个人训练记录仅你可见并跨重启保存。")
+    st.title("欢迎回到面镜")
+    st.caption("AI 面试陪练与复盘 · 登录后，个人训练记录仅你可见并跨重启保存。")
     if st.session_state.get("auth_notice"):
         st.info(st.session_state.auth_notice)
 
@@ -619,8 +620,8 @@ def request_exit_training() -> None:
     st.rerun()
 
 
-st.sidebar.title("面试陪练官")
-st.sidebar.caption("一个能追溯反馈依据的 AI 面试训练应用")
+st.sidebar.title("面镜")
+st.sidebar.caption("AI 面试陪练与复盘")
 st.sidebar.markdown(
     '<div class="mode-card"><span>当前模式</span>'
     f"<strong>{_html.escape(mode_label())}</strong></div>",
