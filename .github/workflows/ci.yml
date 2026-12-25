@@ -85,6 +85,9 @@ jobs:
       - name: Run timing and answer-mode UI tests
         run: python tests/test_timing_mode_ui.py
 
+      - name: Run multi-line background and evidence-detail UI tests
+        run: python tests/test_ui_text_details.py
+
       - name: Run camera retake UI tests
         run: python tests/test_camera_ui.py
 

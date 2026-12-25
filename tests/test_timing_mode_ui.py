@@ -65,6 +65,7 @@ def test_timer_thinking_mode_switch_and_expired_submit():
         field for field in at.text_area if field.label == "转写结果（可编辑）"
     )
     assert transcript.value == "我已经写好的回答草稿"
+    assert not at.code, "语音转写应直接呈现为纯文字输入，不应显示代码块"
     profile = next(
         field for field in at.selectbox if field.label == "语音识别模式"
     )
