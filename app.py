@@ -136,7 +136,7 @@ def account_gate() -> None:
         return
     st.markdown('<div class="brand-mark"><span>面</span></div>', unsafe_allow_html=True)
     st.title("欢迎回到面镜")
-    st.caption("AI 面试陪练与复盘 · 登录后，个人训练记录仅你可见并跨重启保存。")
+    st.caption("AI 面试陪练与复盘 · 训练记录私密保存，跨重启可恢复。")
     if st.session_state.get("auth_notice"):
         st.info(st.session_state.auth_notice)
 

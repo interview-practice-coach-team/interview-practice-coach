@@ -1,27 +1,30 @@
 :root {
-    --bg-page: #0F1614;
-    --bg-surface: #18221F;
-    --bg-elevated: #1E2B27;
-    --text-primary: #F2F6F4;
-    --text-secondary: #B3C2BC;
-    --accent: #8AD8B4;
-    --accent-ink: #08251C;
-    --accent-bright: #A9F0D4;
-    --border-control: #637A72;
-    --focus-ring: #A9F0D4;
-    --color-error: #FF9C94;
-    --color-error-surface: #4B2029;
-    --color-error-text: #FFFAF8;
-    --surface-info: #182B28;
-    --border-info: #4F7F79;
-    --surface-success: #193128;
+    color-scheme: light;
+    --bg-page: #F5F7F2;
+    --bg-surface: #FFFFFF;
+    --bg-elevated: #EDF3EE;
+    --text-primary: #17211C;
+    --text-secondary: #52645D;
+    --accent: #245F4E;
+    --accent-hover: #194B3D;
+    --accent-ink: #FFFFFF;
+    --brand-mark-bg: #CDEFE2;
+    --brand-mark-ink: #113B32;
+    --border-control: #77867F;
+    --focus-ring: #0F766E;
+    --color-error: #B42318;
+    --color-error-surface: #FDECEC;
+    --color-error-text: #7A271A;
+    --surface-info: #EAF5F1;
+    --border-info: #5B9B8B;
+    --surface-success: #EAF6EE;
     --border-success: #58946F;
-    --surface-warning: #362B1D;
-    --border-warning: #A67C42;
-    --top-glow: rgba(138, 216, 180, 0.08);
-    --focus-glow: rgba(169, 240, 212, 0.18);
-    --accent-soft: rgba(169, 240, 212, 0.1);
-    --logo-shadow: rgba(138, 216, 180, 0.14);
+    --surface-warning: #FFF4E3;
+    --border-warning: #B7791F;
+    --top-glow: rgba(138, 216, 180, 0.24);
+    --focus-glow: rgba(15, 118, 110, 0.16);
+    --accent-soft: rgba(15, 118, 110, 0.1);
+    --logo-shadow: rgba(36, 95, 78, 0.16);
 }
 
 .stApp,
@@ -88,7 +91,7 @@ label,
     font-size: 1rem;
 }
 
-/* Browser autofill must look identical to a normal dark input. */
+/* Browser autofill must look identical to a normal light input. */
 [data-testid="stTextInputRootElement"] input:-webkit-autofill,
 [data-testid="stTextInputRootElement"] input:-webkit-autofill:hover,
 [data-testid="stTextInputRootElement"] input:-webkit-autofill:focus,
@@ -105,7 +108,7 @@ label,
     box-shadow: 0 0 0 3px var(--focus-glow);
 }
 
-/* Streamlit's built-in password visibility button must stay visible on dark inputs. */
+/* Streamlit's built-in password visibility button must stay visible on light inputs. */
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Show password"],
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
@@ -133,7 +136,7 @@ label,
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Hide password"]:focus-visible {
     background: var(--accent-soft) !important;
-    color: var(--accent-bright) !important;
+    color: var(--accent) !important;
     outline: 2px solid var(--focus-ring) !important;
     outline-offset: 2px !important;
 }
@@ -146,7 +149,7 @@ label,
     button[aria-label="Show password"]:focus-visible [data-testid="stIconMaterial"],
 [data-testid="stAppViewContainer"] [data-testid="stTextInputRootElement"]
     button[aria-label="Hide password"]:focus-visible [data-testid="stIconMaterial"] {
-    color: var(--accent-bright) !important;
+    color: var(--accent) !important;
 }
 
 [data-testid="stTextInputRootElement"] input:focus-visible,
@@ -191,8 +194,8 @@ button[data-baseweb="tab"][aria-selected="true"] {
 }
 
 [data-testid="stFormSubmitButton"] button:hover {
-    background: var(--accent-bright);
-    border-color: var(--accent-bright);
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
     color: var(--accent-ink);
 }
 
@@ -216,8 +219,8 @@ button[data-baseweb="tab"][aria-selected="true"] {
     margin: 0 auto 1.25rem;
     place-items: center;
     border-radius: 24px;
-    background: var(--accent-bright);
-    color: var(--accent-ink);
+    background: var(--brand-mark-bg);
+    color: var(--brand-mark-ink);
     font-size: 2rem;
     font-weight: 850;
     box-shadow: 0 16px 45px var(--logo-shadow);
@@ -228,7 +231,8 @@ button[data-baseweb="tab"][aria-selected="true"] {
     transform: rotate(4deg);
 }
 
-/* Auth runs after the shared light theme. */
+/* Auth runs after the shared light theme and keeps the same calm, paper-like
+   surface while using a clearer celadon accent for authentication. */
 [data-testid="stAppViewContainer"] {
     background:
         radial-gradient(circle at 50% -10%, var(--top-glow), transparent 38%),
@@ -291,7 +295,7 @@ button[data-baseweb="tab"][aria-selected="true"] {
     opacity: 1 !important;
 }
 
-/* Keep every auth alert readable on the dark canvas, with a stronger red state
+/* Keep every auth alert readable on the light canvas, with a stronger red state
    for form validation errors. */
 [data-testid="stAppViewContainer"] [data-testid="stAlert"] {
     border: 1px solid var(--border-control) !important;
@@ -363,8 +367,8 @@ button[data-baseweb="tab"][aria-selected="true"] {
 
 [data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button:hover,
 [data-testid="stAppViewContainer"] [data-testid="stBaseButton-primaryFormSubmit"]:hover {
-    background: var(--accent-bright) !important;
-    border-color: var(--accent-bright) !important;
+    background: var(--accent-hover) !important;
+    border-color: var(--accent-hover) !important;
 }
 
 [data-testid="stAppViewContainer"] [data-testid="stFormSubmitButton"] button *,
