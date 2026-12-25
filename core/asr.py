@@ -19,6 +19,22 @@ _MODEL = None
 _MODEL_NAME = None
 _LOCK = threading.Lock()
 
+# 面试回答常见领域词：initial_prompt 提示口语风格与简体输出，hotwords 降低同音错字。
+INITIAL_PROMPT = (
+    "以下是大学生用普通话回答面试问题的录音，内容可能涉及学生会、班委、社团招新、"
+    "宣传部、活动策划和项目答辩，请用简体中文准确转写，保留数字和专有名词。"
+)
+HOTWORDS = (
+    "学生会 班委 宣传部 社团招新 活动策划 项目答辩 迎新活动 学习委员 晚自习 "
+    "计算机学院 黑板报 剪映"
+)
+# 比默认更宽松的语音活动检测：短停顿不被截掉，同时仍过滤静音减少空白段幻觉。
+VAD_PARAMETERS = {
+    "threshold": 0.35,
+    "min_silence_duration_ms": 500,
+    "speech_pad_ms": 250,
+}
+
 
 def model_dir() -> str:
     env = os.environ.get("ASR_MODEL_DIR")
@@ -62,18 +78,25 @@ def to_simplified(text: str) -> str:
 
 def transcribe(
     audio_bytes: bytes,
-    model_name: str = "base",
-    beam_size: int = 3,
+    model_name: str = "small",
+    beam_size: int = 5,
 ) -> dict:
-    """把录音转成文字，返回 text / confidence（0-100 代理值）/ engine / error。"""
+    """把录音转成文字，返回 text / confidence（0-100 代理值）/ engine / model / error。"""
     global _MODEL, _MODEL_NAME
     if not audio_bytes:
-        return {"engine": "none", "text": "", "confidence": None, "error": "没有录音数据"}
+        return {
+            "engine": "none",
+            "model": None,
+            "text": "",
+            "confidence": None,
+            "error": "没有录音数据",
+        }
     try:
         from faster_whisper import WhisperModel
     except ImportError:
         return {
             "engine": "none",
+            "model": None,
             "text": "",
             "confidence": None,
             "error": "未安装语音识别引擎（pip install faster-whisper）",
@@ -88,16 +111,26 @@ def transcribe(
                     download_root=model_dir(),
                 )
                 _MODEL_NAME = model_name
-        segments, info = _MODEL.transcribe(
-            io.BytesIO(audio_bytes),
-            language="zh",
-            beam_size=max(1, min(5, int(beam_size))),
-            vad_filter=True,
+            model = _MODEL
+        options = {
+            "language": "zh",
+            "beam_size": max(1, min(5, int(beam_size))),
+            "vad_filter": True,
+            "vad_parameters": VAD_PARAMETERS,
             # 短录音里沿用上文会让模型反复输出同一句（如连着几次"您好"）或凭空补一句，
             # 关掉后每段独立解码，幻觉明显减少。
-            condition_on_previous_text=False,
-            initial_prompt="以下是普通话的句子，请用简体中文转写。",
-        )
+            "condition_on_previous_text": False,
+            "initial_prompt": INITIAL_PROMPT,
+        }
+        try:
+            # hotwords 是较新版本 faster-whisper 的参数；旧版本没有时自动跳过。
+            import inspect
+
+            if "hotwords" in inspect.signature(model.transcribe).parameters:
+                options["hotwords"] = HOTWORDS
+        except (TypeError, ValueError):
+            pass
+        segments, info = model.transcribe(io.BytesIO(audio_bytes), **options)
         texts: list[str] = []
         probs: list[float] = []
         for seg in segments:
@@ -109,10 +142,17 @@ def transcribe(
         confidence = round(sum(probs) / len(probs) * 100, 1) if probs else None
         return {
             "engine": "faster_whisper",
+            "model": model_name,
             "text": text,
             "confidence": confidence,
             "duration": getattr(info, "duration", None),
             "language": getattr(info, "language", None),
         }
     except Exception as exc:  # 模型缺失、格式不支持等
-        return {"engine": "faster_whisper", "text": "", "confidence": None, "error": f"转写失败：{exc}"}
+        return {
+            "engine": "faster_whisper",
+            "model": model_name,
+            "text": "",
+            "confidence": None,
+            "error": f"转写失败：{exc}",
+        }

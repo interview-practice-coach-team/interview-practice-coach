@@ -180,6 +180,102 @@ def feedback_hint(result: dict) -> str:
     return "回答节奏较平稳；继续注意先给结论，再补充依据。"
 
 
+def _decode_for_levels(audio_bytes: bytes):
+    """解码为单声道样本序列与采样率，返回 (samples, rate, scale)。
+
+    WAV 优先用标准库解析；其余浏览器录音格式（webm/ogg/mp3 等）再用
+    faster-whisper 自带的 av 解码，避免为麦克风自检新增依赖。
+    """
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            channels = wf.getnchannels()
+            width = wf.getsampwidth()
+            rate = wf.getframerate()
+            raw = wf.readframes(wf.getnframes())
+        if width == 2 and channels in (1, 2) and rate > 0 and raw:
+            count = len(raw) // 2
+            samples = struct.unpack(f"<{count}h", raw)
+            if channels == 2:
+                samples = samples[::2]
+            return samples, rate, 32768.0
+    except (wave.Error, EOFError, ValueError, struct.error):
+        pass
+    try:
+        import numpy as np
+        from faster_whisper.audio import decode_audio
+
+        pcm = decode_audio(io.BytesIO(audio_bytes), sampling_rate=16000)
+        arr = np.clip(np.asarray(pcm, dtype=np.float32), -1.0, 1.0)
+        if arr.size == 0:
+            raise ValueError("没有解码到音频")
+        return arr, 16000, 1.0
+    except Exception as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def analyze_microphone_sample(audio_bytes: bytes) -> dict:
+    """麦克风试音检查：只报告音量、有效说话时长与一条设备/距离提示。
+
+    不做发音、情绪、自信或面试表现判断，也不保存音频。
+    """
+    if not audio_bytes:
+        return {"error": "没有试音数据"}
+    try:
+        samples, rate, scale = _decode_for_levels(audio_bytes)
+    except ValueError as exc:
+        return {"error": f"无法解析试音音频：{exc}"}
+
+    values = [float(sample) / scale for sample in samples]
+    total = len(values)
+    if total == 0 or rate <= 0:
+        return {"error": "试音音频为空"}
+    duration = total / rate
+    peak = max(abs(v) for v in values)
+    rms = math.sqrt(sum(v * v for v in values) / total)
+
+    # 以 50ms 窗口估计有效说话时长：相对最大窗口音量低于 8%（或绝对音量很低）算静音。
+    window = max(1, int(rate * WINDOW_MS / 1000))
+    window_rms: list[float] = []
+    for start in range(0, total - window + 1, window):
+        chunk = values[start : start + window]
+        window_rms.append(math.sqrt(sum(v * v for v in chunk) / len(chunk)))
+    max_window = max(window_rms) if window_rms else 0.0
+    threshold = max(0.005, 0.08 * max_window)
+    speech_seconds = (
+        sum(1 for value in window_rms if value > threshold) * window / rate
+    )
+
+    if duration < 1.0:
+        level = "too_short"
+        hint = "试音太短：请说一句 2—3 秒的话，说完稍停再结束试音。"
+    elif peak < 0.01 or speech_seconds < 0.25:
+        level = "too_quiet"
+        hint = (
+            "几乎没有收到清晰人声：请检查系统默认输入设备和浏览器的麦克风授权，"
+            "靠近麦克风后重新试音。"
+        )
+    elif peak >= 0.985:
+        level = "too_loud"
+        hint = "音量过大、已接近爆音：请离麦克风远一点，或调低系统输入音量后重新试音。"
+    elif rms < 0.02:
+        level = "quiet"
+        hint = "音量偏小：可以靠近麦克风一点或调高系统输入音量，再重新试音确认。"
+    elif rms > 0.30:
+        level = "loud"
+        hint = "音量偏大：离麦克风稍远一点，避免喷麦和爆音。"
+    else:
+        level = "ok"
+        hint = "音量正常，可以按正常语速开始作答。"
+    return {
+        "duration_seconds": round(duration, 2),
+        "speech_seconds": round(speech_seconds, 2),
+        "rms_dbfs": round(20 * math.log10(max(rms, 1e-9)), 1),
+        "peak_dbfs": round(20 * math.log10(max(peak, 1e-9)), 1),
+        "level": level,
+        "hint": hint,
+    }
+
+
 def analyze_recorded_audio(audio_bytes: bytes, reference_text: str | None = None) -> dict:
     """分析浏览器录音。WAV 直接解析；其他格式（如 webm）用 faster-whisper 解码后转 WAV。"""
     result = analyze_audio(audio_bytes, reference_text)

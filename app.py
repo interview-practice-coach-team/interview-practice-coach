@@ -84,10 +84,11 @@ API_PROVIDERS = {
     },
 }
 
+# 准确率优先：默认使用最准的 small；tiny 仍可手动选择，但不再作为默认模式。
 ASR_PROFILES = {
-    "最快（tiny，准确率略低）": ("tiny", 1),
-    "均衡（base，默认）": ("base", 3),
-    "最准（small，首次下载和转写更慢）": ("small", 5),
+    "最准（small，推荐）": ("small", 5),
+    "均衡（base）": ("base", 3),
+    "最快（tiny，准确率较低）": ("tiny", 1),
 }
 
 if "account_session" not in st.session_state:
@@ -453,6 +454,25 @@ def clear_face_reference() -> None:
     st.session_state.face_live_epoch += 1
 
 
+def _clear_transcript_confirm(confirm_key: str) -> None:
+    """用户修改转写文字后，要求重新勾选转写确认。"""
+    st.session_state[confirm_key] = False
+
+
+def transcribe_recording(audio_bytes: bytes, model_name: str, beam_size: int) -> tuple[dict, dict]:
+    """转写一段录音并分析口语节奏；首次使用某模型时自动下载缓存。"""
+    with st.spinner("正在转写并分析节奏…"):
+        asr_res = asr.transcribe(
+            audio_bytes,
+            model_name=model_name,
+            beam_size=beam_size,
+        )
+        rhythm = voice.analyze_recorded_audio(
+            audio_bytes, reference_text=asr_res.get("text", "")
+        )
+    return asr_res, rhythm
+
+
 @st.fragment(run_every=1)
 def render_live_face_panel(epoch: int) -> None:
     try:
@@ -469,6 +489,15 @@ def render_live_face_panel(epoch: int) -> None:
         media_stream_constraints={"video": True, "audio": False},
     )
     if ctx.video_processor is None:
+        state = getattr(ctx, "state", None)
+        if bool(getattr(state, "signalling", False)):
+            st.caption("正在连接摄像头…连接成功后开始每约 0.3 秒采样一帧。")
+        else:
+            st.info(
+                "点击上方 START 并允许浏览器使用摄像头后开始采样。"
+                "如果一直停在连接中（云端或校园网可能拦截 WebRTC），请改用「拍照采样」，"
+                "反馈页同样会统计看镜头、低头/侧脸和微笑帧占比。"
+            )
         st.caption(
             "启动后约每秒采样 3 帧；照片和视频仅用于当前会话内存分析，"
             "应用不将其保存为文件、训练记录或 Supabase，只保留聚合统计指标。"
@@ -480,11 +509,13 @@ def render_live_face_panel(epoch: int) -> None:
     st.session_state.live_face_stats = stats
     st.caption(
         f"已采样 {stats['frames']} 帧 · 检测到人脸 {_pct(stats['face_present_ratio'])} · "
-        f"看镜头 {_pct(stats['looking_ratio'])} · 低头 {_pct(stats['head_down_ratio'])}"
+        f"看镜头 {_pct(stats.get('looking_ratio'))} · 低头 {_pct(stats.get('head_down_ratio'))} · "
+        f"微笑 {_pct(stats.get('smile_frame_ratio'))}"
     )
     st.caption(
         f"明显偏离镜头 {int(stats.get('away_events') or 0)} 次 · "
-        f"最长连续偏离约 {float(stats.get('longest_away_seconds') or 0):.1f} 秒"
+        f"最长连续偏离约 {float(stats.get('longest_away_seconds') or 0):.1f} 秒。"
+        "提交回答后，这些统计会写入反馈页的「本轮面部与仪态观察」。"
     )
     if stats.get("face_detector"):
         st.caption(f"当前人脸检测：{stats['face_detector']}")
@@ -771,8 +802,8 @@ def component_table(components: dict):
                 st.caption(f"{source} · {'、'.join(evidence) or '暂无原文线索'}")
 
 
-def render_feedback(turn: dict):
-    """按优点与改进点分组展示带原文引用的结构化反馈。"""
+def verified_feedback_comments(turn: dict) -> dict:
+    """只返回通过原文引用、上下文、类型与具体性核验的评语。"""
     feedback = turn.get("feedback", {})
     if not isinstance(feedback, dict):
         feedback = {}
@@ -780,15 +811,12 @@ def render_feedback(turn: dict):
     if not isinstance(comments, dict):
         comments = {}
     if "answer_sufficient" in turn and turn.get("answer_sufficient") is not True:
-        comments = {}
+        return {}
     answer = turn.get("answer", "")
-    checks = turn.get("checks", {})
-    if checks.get("integrity_preserved") is False:
-        st.error(
-            "诚信边界提醒：模型曾建议删除或弱化“虚构 / 模拟 / 练习”等真实性限定，"
-            "这条建议已被隐藏。请保留真实说明，不要把它改成看似真实经历。"
-        )
-    verified_comments = {}
+    checks = turn.get("checks", {}) or {}
+    if not isinstance(checks, dict):
+        checks = {}
+    verified = {}
     for key, comment in comments.items():
         if not isinstance(comment, dict):
             continue
@@ -809,7 +837,66 @@ def render_feedback(turn: dict):
         if vague is None:
             vague = detect_vague_feedback(comment_text)[0]
         if quote_ok and context_ok and kind_valid and not vague:
-            verified_comments[key] = comment
+            verified[key] = comment
+    return verified
+
+
+def render_practice_focus(focus: dict) -> None:
+    """反馈页顶部只保留一个最值得先改的练习重点。"""
+    with st.container(border=True):
+        st.markdown(f"**本轮只改一件事：{focus.get('title', '')}**")
+        if focus.get("quote"):
+            st.markdown(f"> 回答原句：{focus['quote']}")
+        if focus.get("why"):
+            st.write(focus["why"])
+        st.caption("下一次这样改：" + str(focus.get("template", "")))
+        if len(focus.get("missing") or []) > 1:
+            st.caption("程序核对未出现：" + "、".join(focus["missing"]))
+
+
+def render_component_diff(before: dict, after: dict) -> None:
+    """对比第一次回答与重答的程序判定成分，明确哪一项补上了。"""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return
+    changes = []
+    for name in ("具体经历", "自己的行动", "结果", "数字"):
+        old_info = before.get(name)
+        new_info = after.get(name)
+        if not isinstance(old_info, dict) or not isinstance(new_info, dict):
+            continue
+        old = bool(old_info.get("present"))
+        new = bool(new_info.get("present"))
+        if old == new:
+            continue
+        after_text = "已出现（补上）" if new else "未出现"
+        changes.append(f"{name}：{'已出现' if old else '未出现'} → {after_text}")
+    if changes:
+        st.caption("成分变化（程序判定）：" + "；".join(changes))
+    else:
+        st.caption("成分变化（程序判定）：四项出现情况与第一次相同。")
+
+
+def render_feedback(turn: dict, verified_comments: dict | None = None):
+    """按优点与改进点分组展示带原文引用的结构化反馈。"""
+    feedback = turn.get("feedback", {})
+    if not isinstance(feedback, dict):
+        feedback = {}
+    comments = feedback.get("comments", {})
+    if not isinstance(comments, dict):
+        comments = {}
+    if "answer_sufficient" in turn and turn.get("answer_sufficient") is not True:
+        comments = {}
+    answer = turn.get("answer", "")
+    checks = turn.get("checks", {}) or {}
+    if not isinstance(checks, dict):
+        checks = {}
+    if checks.get("integrity_preserved") is False:
+        st.error(
+            "诚信边界提醒：模型曾建议删除或弱化“虚构 / 模拟 / 练习”等真实性限定，"
+            "这条建议已被隐藏。请保留真实说明，不要把它改成看似真实经历。"
+        )
+    if verified_comments is None:
+        verified_comments = verified_feedback_comments(turn)
     quotes = [c.get("quote", "") for c in verified_comments.values()]
     if answer and any(q for q in quotes if q):
         with st.container(border=True):
@@ -912,12 +999,12 @@ def render_feedback(turn: dict):
 
 def render_face_stats(turn: dict):
     """Present this turn's observed camera metrics without interpreting emotion."""
+    stats = turn.get("face_stats")
+    if not isinstance(stats, dict) or not stats.get("frames"):
+        # 未开启摄像头或本轮没有采样时，不在反馈页放空白占位卡片。
+        return
     with st.container(border=True):
         st.markdown("**本轮面部与仪态观察**")
-        stats = turn.get("face_stats")
-        if not isinstance(stats, dict) or not stats.get("frames"):
-            st.info("本轮未采样面部/仪态数据；不启用摄像头也可以正常完成训练。")
-            return
 
         def percent(value):
             return f"{value:.0%}" if isinstance(value, (int, float)) else "该引擎不支持"
@@ -925,10 +1012,12 @@ def render_face_stats(turn: dict):
         frames = int(stats.get("frames", 0))
         face_frames = int(stats.get("face_frames", 0))
         face_ratio = stats.get("face_present_ratio")
-        columns = st.columns(3)
+        smile_ratio = stats.get("smile_frame_ratio")
+        columns = st.columns(4)
         columns[0].metric("采样帧数", frames)
         columns[1].metric("检测到人脸", f"{face_frames} / {frames}")
         columns[2].metric("人脸检测帧占比", percent(face_ratio))
+        columns[3].metric("微笑帧占比", percent(smile_ratio))
         columns = st.columns(3)
         columns[0].metric("正对摄像头参考", percent(stats.get("looking_ratio")))
         columns[1].metric(
@@ -940,11 +1029,27 @@ def render_face_stats(turn: dict):
             f"{float(stats.get('longest_away_seconds') or 0):.1f}s",
         )
         engine = stats.get("engine") or "未记录"
+        if isinstance(smile_ratio, (int, float)):
+            smile_note = f"微笑帧占比 {percent(smile_ratio)}（出现笑容特征的帧占比）"
+        else:
+            smile_note = "当前引擎不提供微笑参考"
         st.caption(
-            f"采样引擎：{engine}。低头 {percent(stats.get('head_down_ratio'))}，"
+            f"采样引擎：{engine}。{smile_note}；低头 {percent(stats.get('head_down_ratio'))}，"
             f"侧脸 {percent(stats.get('side_ratio'))}。偏离统计按约 0.3 秒采样估算；"
-            "正对摄像头是姿态/睁眼估算，不是眼动追踪；这些指标不代表情绪、自信程度或面试表现。"
+            "微笑、正对摄像头都是可解释的行为参考（正对摄像头是姿态/睁眼估算，不是眼动追踪），"
+            "不代表情绪、自信程度或面试表现。"
         )
+        if face_frames >= 5 and isinstance(smile_ratio, (int, float)):
+            if smile_ratio < 0.1:
+                st.info(
+                    "表情参考：本轮检测到微笑的帧较少。可选练习：开场问候和结尾保持自然表情、"
+                    "尽量看向镜头；此项只作行为参考，不作为评分依据。"
+                )
+            else:
+                st.info(
+                    f"表情参考：约 {round(smile_ratio * 100)}% 的采样帧检测到微笑，"
+                    "属于自然表情参考，不作为评分依据。"
+                )
 
 
 def render_job_competency_map(items: list[dict]):
@@ -1039,15 +1144,16 @@ def render_summary(rec: dict):
         if face_stats:
             look = _avg([fs.get("looking_ratio") for fs in face_stats])
             down = _avg([fs.get("head_down_ratio") for fs in face_stats])
+            smile = _avg([fs.get("smile_frame_ratio") for fs in face_stats])
             away_events = sum(int(fs.get("away_events") or 0) for fs in face_stats)
             longest_away = max(
                 [float(fs.get("longest_away_seconds") or 0) for fs in face_stats] or [0]
             )
-            st.markdown("**仪态（多帧采样）**")
+            st.markdown("**面部表情与仪态（多帧采样）**")
             st.caption(
                 f"共 {len(face_stats)} 轮采样：看镜头占比约 {_pct(look)}，"
-                f"低头占比约 {_pct(down)}；明显偏离镜头 {away_events} 次，"
-                f"最长约 {longest_away:.1f} 秒。"
+                f"低头占比约 {_pct(down)}，微笑帧占比约 {_pct(smile)}；"
+                f"明显偏离镜头 {away_events} 次，最长约 {longest_away:.1f} 秒。"
             )
         if voice_stats:
             rates = [r.get("speech_rate") for r in voice_stats if r.get("speech_rate") is not None]
@@ -1311,7 +1417,11 @@ elif st.session_state.stage in ("answering", "feedback"):
         timer_expired = bool(limits.get("enabled") and timer_state.get("phase") == "expired")
         waiting_to_answer = bool(limits.get("enabled") and timer_state.get("phase") == "thinking")
 
-        with st.expander("仪态参考（可选，需摄像头）"):
+        with st.expander("面部表情与仪态参考（可选，需摄像头）"):
+            st.caption(
+                "开启后，提交回答时反馈页会生成「本轮面部与仪态观察」："
+                "是否看镜头、低头/侧脸、微笑帧占比等客观行为参考，不做情绪、自信或面试表现判断。"
+            )
             sampling_mode = st.radio(
                 "采样方式",
                 ("拍照采样", "连续摄像头"),
@@ -1344,7 +1454,8 @@ elif st.session_state.stage in ("answering", "feedback"):
                     st.caption(
                         f"看镜头 {_pct(stats.get('looking_ratio'))} · "
                         f"低头 {_pct(stats.get('head_down_ratio'))} · "
-                        f"侧脸 {_pct(stats.get('side_ratio'))}"
+                        f"侧脸 {_pct(stats.get('side_ratio'))} · "
+                        f"微笑 {_pct(stats.get('smile_frame_ratio'))}（提交后计入本轮反馈）"
                     )
                 if photo is not None or shots:
                     if st.button("清除并重新拍摄", key="clear_face_shots"):
@@ -1364,17 +1475,21 @@ elif st.session_state.stage in ("answering", "feedback"):
             )
             draft_key = f"answer_draft_{round_no}"
             voice_payload = None
+            needs_transcript_confirm = False
 
             if mode == "口头回答":
                 st.markdown("**口头回答**：录音后自动转写，转写会进入下方回答框，可继续修改。")
-                configured_model = str(cfg.get("asr_model", "base"))
+                configured_model = str(cfg.get("asr_model", "small")).strip().lower()
                 profile_labels = list(ASR_PROFILES)
-                default_profile = (
-                    profile_labels[0]
-                    if configured_model == "tiny"
-                    else profile_labels[2]
-                    if configured_model == "small"
-                    else profile_labels[1]
+                # 准确率优先：默认「最准（small）」。旧云端 Secrets 里若仍写着 tiny，也不再
+                # 作为默认（避免继续落到准确率最低的模式），仅在手动选择时使用。
+                default_model = (
+                    configured_model if configured_model in ("base", "small") else "small"
+                )
+                default_profile = next(
+                    label
+                    for label, (model_name, _) in ASR_PROFILES.items()
+                    if model_name == default_model
                 )
                 profile_label = st.selectbox(
                     "语音识别模式",
@@ -1382,41 +1497,139 @@ elif st.session_state.stage in ("answering", "feedback"):
                     index=profile_labels.index(default_profile),
                     key=f"asr_profile_{round_no}",
                     disabled=timer_expired,
-                    help="更快模式启动快但准确率略低；最准模式首次需要下载更大的本地模型。",
+                    help=(
+                        "默认「最准（small）」；首次使用某个模式需要下载本地模型"
+                        "（small 约 460MB、base 约 140MB、tiny 约 75MB），同一次运行内复用。"
+                    ),
                 )
                 asr_model, asr_beam = ASR_PROFILES[profile_label]
+                st.caption(
+                    "录音小贴士：在安静环境靠近麦克风，说完稍停半秒再点停止。"
+                    "识别不准时切到「最准（small）」后点「用当前模式重新转写」，也可以直接修改下方文字。"
+                )
+                with st.expander("麦克风自检（可选，先试录 3 秒）"):
+                    st.caption(
+                        "试音只用于检查当前麦克风是否收到声音、音量是否合适；"
+                        "不参与评分，也不会写入训练记录。"
+                    )
+                    mic_sample = st.audio_input(
+                        "试音录音（2–3 秒）",
+                        key=f"mic_check_{round_no}",
+                        disabled=timer_expired,
+                    )
+                    if mic_sample is not None:
+                        mic_res = voice.analyze_microphone_sample(mic_sample.getvalue())
+                        if mic_res.get("error"):
+                            st.caption(f"试音分析失败：{mic_res['error']}")
+                        else:
+                            mic_cols = st.columns(3)
+                            mic_cols[0].metric(
+                                "试音时长", f"{mic_res['duration_seconds']:.1f}s"
+                            )
+                            mic_cols[1].metric(
+                                "有效说话", f"{mic_res['speech_seconds']:.1f}s"
+                            )
+                            mic_cols[2].metric(
+                                "平均音量", f"{mic_res['rms_dbfs']:.0f} dBFS"
+                            )
+                            if mic_res.get("level") == "ok":
+                                st.success(mic_res["hint"])
+                            else:
+                                st.warning(mic_res["hint"])
+                            st.caption(
+                                f"峰值音量 {mic_res['peak_dbfs']:.0f} dBFS（越接近 0 越容易爆音）；"
+                                "自检结论只作录音前参考。"
+                            )
+                with st.expander("上传已有录音（备用）"):
+                    st.caption(
+                        "已有录音文件可在这里上传后转写（wav / mp3 / m4a / ogg / webm）；"
+                        "同时有直接录音时以上传文件优先。"
+                    )
+                    uploaded_audio = st.file_uploader(
+                        "选择已有录音文件",
+                        type=["wav", "mp3", "m4a", "ogg", "webm"],
+                        key=f"voice_upload_{round_no}",
+                        disabled=timer_expired,
+                    )
                 audio = st.audio_input(
                     "录音",
                     key=f"voice_recorder_{round_no}",
                     disabled=timer_expired,
                 )
-                if audio is not None:
-                    data = audio.getvalue()
-                    sig = hashlib.md5(data).hexdigest()
+                if uploaded_audio is not None:
+                    audio_bytes = uploaded_audio.getvalue()
+                    audio_mime = getattr(uploaded_audio, "type", None)
+                elif audio is not None:
+                    audio_bytes = audio.getvalue()
+                    audio_mime = getattr(audio, "type", None)
+                else:
+                    audio_bytes = None
+                    audio_mime = None
+                if audio_bytes:
+                    sig = hashlib.md5(audio_bytes).hexdigest()
                     if st.session_state.get("voice_audio_id") != sig:
-                        with st.spinner("正在转写并分析节奏…"):
-                            asr_res = asr.transcribe(
-                                data,
-                                model_name=asr_model,
-                                beam_size=asr_beam,
-                            )
-                            rhythm = voice.analyze_recorded_audio(
-                                data, reference_text=asr_res.get("text", "")
-                            )
+                        asr_res, rhythm = transcribe_recording(audio_bytes, asr_model, asr_beam)
                         st.session_state.voice_asr = asr_res
                         st.session_state.voice_rhythm = rhythm
                         st.session_state.voice_transcript = asr_res.get("text", "")
                         st.session_state.voice_audio_id = sig
-                        st.session_state.voice_audio = (data, getattr(audio, "type", None))
+                        st.session_state.voice_audio = (audio_bytes, audio_mime)
                         st.session_state[draft_key] = asr_res.get("text", "")
-                    if st.session_state.get("voice_audio"):
-                        blob, mime = st.session_state.voice_audio
-                        st.audio(blob, format=mime) if mime else st.audio(blob)
-                    a = st.session_state.get("voice_asr") or {}
+                        st.session_state[f"transcript_confirm_{round_no}"] = False
+                a = st.session_state.get("voice_asr") or {}
+                has_audio = bool(st.session_state.get("voice_audio"))
+                if has_audio:
+                    blob, mime = st.session_state.voice_audio
+                    # 必须写成 if/else 语句：裸写三元表达式会被 Streamlit magic
+                    # 当成 st.write(DeltaGenerator)，触发 st.help 把整段类文档打印到页面。
+                    if mime:
+                        st.audio(blob, format=mime)
+                    else:
+                        st.audio(blob)
+                    used_model = a.get("model")
+                    need_model_switch = bool(
+                        used_model
+                        and used_model != asr_model
+                        and not timer_expired
+                    )
+                    need_retry = bool(
+                        a.get("error")
+                        and a.get("engine") != "none"
+                        and not timer_expired
+                        and not need_model_switch
+                    )
+                    if need_model_switch or need_retry:
+                        if need_model_switch:
+                            st.caption(
+                                f"当前文字由模型 {used_model} 转写，与当前选择的 {asr_model} 不同。"
+                            )
+                            retry_label = "用当前模式重新转写这段录音"
+                        else:
+                            st.caption(
+                                "这段录音已保留，可直接重试转写；也可切换识别模式后再试。"
+                            )
+                            retry_label = "重试转写这段录音"
+                        if st.button(
+                            retry_label,
+                            key=f"retranscribe_voice_{round_no}",
+                        ):
+                            blob, _mime = st.session_state.voice_audio
+                            asr_res, rhythm = transcribe_recording(blob, asr_model, asr_beam)
+                            st.session_state.voice_asr = asr_res
+                            st.session_state.voice_rhythm = rhythm
+                            st.session_state.voice_transcript = asr_res.get("text", "")
+                            st.session_state[draft_key] = asr_res.get("text", "")
+                            st.session_state[f"transcript_confirm_{round_no}"] = False
+                            st.rerun()
                     if a.get("engine") == "none":
                         st.info("未安装语音识别，可在下方手动输入；停顿和语速仍按录音计算。")
                     elif a.get("error"):
                         st.warning(a["error"])
+                    elif not (a.get("text") or "").strip():
+                        st.warning(
+                            "没有识别到清晰语音：请靠近麦克风重录，或切换「最准（small）」后重新转写；"
+                            "也可以直接在下方输入。"
+                        )
                     r = st.session_state.get("voice_rhythm") or {}
                     if r and "error" not in r:
                         breakdown = "、".join(
@@ -1434,15 +1647,41 @@ elif st.session_state.stage in ("answering", "feedback"):
                     elif r.get("error"):
                         st.caption(r["error"])
                     if a.get("confidence") is not None:
-                        st.caption(f"转写置信度参考：{a['confidence']}（受咬字、口音和环境影响的估计值）")
+                        model_note = f"模型 {used_model} · " if used_model else ""
+                        st.caption(
+                            f"本次转写：{model_note}置信度参考 {a['confidence']}"
+                            "（受咬字、口音和环境影响的估计值）"
+                        )
+                        if (
+                            not a.get("error")
+                            and a.get("engine") != "none"
+                            and (a.get("text") or "").strip()
+                            and float(a["confidence"]) < 85
+                        ):
+                            st.warning(
+                                f"本次转写置信度偏低（约 {a['confidence']}）：数字、姓名、项目名可能有误，"
+                                "请逐句核对后再提交。"
+                            )
                     voice_payload = {
                         "asr_engine": a.get("engine"),
+                        "asr_model": used_model,
                         "asr_confidence": a.get("confidence"),
                         "rhythm": r,
                     }
+                    needs_transcript_confirm = bool(
+                        not a.get("error")
+                        and a.get("engine") != "none"
+                        and (a.get("text") or "").strip()
+                    )
 
             with st.container(border=True):
                 st.markdown("#### 轮到你回答")
+                text_area_extra = {}
+                if mode == "口头回答":
+                    text_area_extra = {
+                        "on_change": _clear_transcript_confirm,
+                        "args": (f"transcript_confirm_{round_no}",),
+                    }
                 answer = st.text_area(
                     "转写结果（可编辑）" if mode == "口头回答" else "你的回答",
                     height=150,
@@ -1453,7 +1692,16 @@ elif st.session_state.stage in ("answering", "feedback"):
                         if mode == "口头回答"
                         else "先给结论，再用具体行动、依据或结果展开。"
                     ),
+                    **text_area_extra,
                 )
+                if mode == "口头回答" and needs_transcript_confirm and not timer_expired:
+                    st.checkbox(
+                        "我已核对转写文字（数字、姓名、项目名）",
+                        key=f"transcript_confirm_{round_no}",
+                    )
+                    st.caption(
+                        "转写确认：请先核对上方文字，有错可直接修改；修改后请重新勾选，再提交回答。"
+                    )
                 if timer_expired:
                     submit_label = "确认提交到时前的内容" if answer.strip() else "记录本题未作答"
                 else:
@@ -1466,6 +1714,16 @@ elif st.session_state.stage in ("answering", "feedback"):
             if submitted_answer:
                 if not answer.strip() and not timer_expired:
                     st.session_state.error = "回答不能为空，请先输入内容"
+                    st.rerun()
+                if (
+                    mode == "口头回答"
+                    and needs_transcript_confirm
+                    and not timer_expired
+                    and not st.session_state.get(f"transcript_confirm_{round_no}")
+                ):
+                    st.session_state.error = (
+                        "请先核对转写文字，并勾选“我已核对转写文字（数字、姓名、项目名）”，再提交回答。"
+                    )
                     st.rerun()
                 try:
                     if answer.strip():
@@ -1506,8 +1764,20 @@ elif st.session_state.stage in ("answering", "feedback"):
             )
         if interviewer.provider == "mock":
             st.info("当前为样例模式：反馈仅按简单文本规则演示流程，不代表真实 AI 判断。")
+        verified_comments = verified_feedback_comments(turn)
+        improvement_comments = [
+            verified_comments[key]
+            for key in ("切题", "理由", "表达")
+            if isinstance(verified_comments.get(key), dict)
+            and verified_comments[key].get("kind") == "improvement"
+            and str(verified_comments[key].get("text", "")).strip()
+        ]
+        focus = interview.practice_focus(
+            turn, improvement_comments[0] if improvement_comments else None
+        )
+        render_practice_focus(focus)
         with st.container(border=True):
-            render_feedback(turn)
+            render_feedback(turn, verified_comments=verified_comments)
 
         render_face_stats(turn)
 
@@ -1539,52 +1809,70 @@ elif st.session_state.stage in ("answering", "feedback"):
                         st.info("节奏建议：" + res["hint"])
                     turn["voice_check"] = {k: v for k, v in res.items() if k != "error"}
 
+        round_index = len(rec["rounds"]) - 1
+        reanswers = turn.get("reanswers") or (
+            [turn["reanswer"]] if turn.get("reanswer") else []
+        )
         improvement_targets = [
-            comment.get("text", "").strip()
-            for comment in turn.get("feedback", {}).get("comments", {}).values()
-            if isinstance(comment, dict)
-            and comment.get("kind") == "improvement"
-            and comment.get("text", "").strip()
+            str(comment.get("text", "")).strip()
+            for comment in improvement_comments
+            if str(comment.get("text", "")).strip()
         ][:2]
+        focus_target = str(focus.get("target") or "").strip()
+        target_options = [focus_target] + [
+            text for text in improvement_targets if text and text != focus_target
+        ]
+        attempt_no = len(reanswers)
+        target_key = f"reanswer_target_{round_index}_{attempt_no}"
+        reanswer_key = f"reanswer_input_{round_index}_{attempt_no}"
+        starter = str(focus.get("starter") or "").strip()
         with st.container(border=True):
-            st.markdown("### 重答此题 · 对比改进")
-            st.caption("挑一条反馈作为练习重点，再写一版回答；原回答和重答都会保留。")
-            with st.form("reanswer_form"):
-                target_index = -1
-                if improvement_targets:
-                    target_index = st.selectbox(
-                        "这次想重点练哪一条？",
-                        options=[-1, *range(len(improvement_targets))],
-                        index=1,
-                        format_func=lambda i: "不指定目标" if i < 0 else improvement_targets[i],
-                        key="reanswer_target",
-                    )
+            st.markdown("### 重答此题 · 只练这一件事")
+            st.caption(
+                f"本轮只练：{focus.get('title', '')}。原回答和重答都会保留，"
+                "提交后显示程序判定的成分变化。"
+            )
+            if starter:
+                if st.button(
+                    "把补全模板填入重答框",
+                    key=f"fill_reanswer_template_{round_index}_{attempt_no}",
+                ):
+                    st.session_state[reanswer_key] = starter
+                    st.rerun()
+                st.caption("模板只帮你起句：请把省略号替换成真实内容；没有真实数据不要编造。")
+            with st.form(f"reanswer_form_{round_index}_{attempt_no}"):
+                selected_target = st.selectbox(
+                    "这次只练哪一件事？",
+                    options=target_options,
+                    index=0,
+                    key=target_key,
+                    help="默认沿用“本轮只改一件事”的练习目标，也可以换成一条已通过原文核验的改进建议。",
+                )
                 new_answer = st.text_area(
                     "再答一遍",
                     height=140,
-                    key="reanswer_input",
-                    placeholder="针对刚才的建议，补充具体行动、依据或结果。",
+                    key=reanswer_key,
+                    placeholder="把这一件事补进回答：" + str(focus.get("template", "")),
                 )
                 do_reanswer = st.form_submit_button(
                     "提交重答", type="primary", use_container_width=True
                 )
-        if do_reanswer and new_answer.strip():
-            selected_target = (
-                improvement_targets[target_index] if target_index >= 0 else ""
-            )
-            try:
-                with st.spinner("正在核对重答反馈…"):
-                    interview.add_reanswer(
-                        rec,
-                        len(rec["rounds"]) - 1,
-                        new_answer,
-                        interviewer,
-                        practice_target=selected_target,
-                    )
-            except LLMError as exc:
-                st.session_state.error = f"重答反馈生成失败：{exc}（原记录已保留，可重试）"
-            st.rerun()
-        reanswers = turn.get("reanswers") or ([turn["reanswer"]] if turn.get("reanswer") else [])
+        if do_reanswer:
+            if not new_answer.strip():
+                st.warning("重答不能为空，请先写一版回答。")
+            else:
+                try:
+                    with st.spinner("正在核对重答反馈…"):
+                        interview.add_reanswer(
+                            rec,
+                            round_index,
+                            new_answer,
+                            interviewer,
+                            practice_target=selected_target,
+                        )
+                except LLMError as exc:
+                    st.session_state.error = f"重答反馈生成失败：{exc}（原记录已保留，可重试）"
+                st.rerun()
         if reanswers:
             st.markdown("**第一次回答原文**")
             st.write(turn.get("answer", ""))
@@ -1596,6 +1884,9 @@ elif st.session_state.stage in ("answering", "feedback"):
                         st.caption(f"练习目标：{rea['practice_target']}")
                     st.markdown(f"**重答内容**：{rea.get('reanswer', '')}")
                     component_table(rea.get("components", {}))
+                    render_component_diff(
+                        turn.get("components", {}), rea.get("components", {})
+                    )
                     if rea.get("feedback"):
                         render_feedback({
                             "answer": rea.get("reanswer", ""),
