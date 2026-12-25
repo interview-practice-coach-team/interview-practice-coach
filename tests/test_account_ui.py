@@ -62,25 +62,39 @@ def test_auth_brand_theme_uses_celadon_tokens():
     auth_css = (ROOT / "assets" / "auth.css").read_text(encoding="utf-8")
     normalized = " ".join(auth_css.lower().split())
     required_tokens = {
-        "--bg-page": "#0f1614",
-        "--bg-surface": "#18221f",
-        "--bg-elevated": "#1e2b27",
-        "--text-primary": "#f2f6f4",
-        "--text-secondary": "#b3c2bc",
-        "--accent": "#8ad8b4",
-        "--accent-ink": "#08251c",
-        "--border-control": "#637a72",
-        "--focus-ring": "#a9f0d4",
-        "--color-error": "#ff9c94",
-        "--accent-bright": "#a9f0d4",
+        "--bg-page": "#f5f7f2",
+        "--bg-surface": "#ffffff",
+        "--bg-elevated": "#edf3ee",
+        "--text-primary": "#17211c",
+        "--text-secondary": "#52645d",
+        "--accent": "#245f4e",
+        "--accent-hover": "#194b3d",
+        "--accent-ink": "#ffffff",
+        "--brand-mark-bg": "#cdefe2",
+        "--brand-mark-ink": "#113b32",
+        "--border-control": "#77867f",
+        "--focus-ring": "#0f766e",
+        "--color-error": "#b42318",
+        "--color-error-surface": "#fdecec",
+        "--color-error-text": "#7a271a",
     }
     for name, value in required_tokens.items():
         assert f"{name}: {value};" in normalized, name
-    for old_neon in ("#c8f56a", "#c8f46b", "rgba(200, 245, 106"):
-        assert old_neon not in normalized, old_neon
+    for old_theme in (
+        "#0f1614",
+        "#18221f",
+        "#1e2b27",
+        "#8ad8b4",
+        "#a9f0d4",
+        "#c8f56a",
+        "#c8f46b",
+    ):
+        assert old_theme not in normalized, old_theme
     assert "border-color: var(--focus-ring)" in normalized
     assert "outline: 3px solid var(--focus-ring)" in normalized
     assert "max-width: 420px !important;" in normalized
+    assert "background: var(--accent-hover)" in normalized
+    assert "background: var(--brand-mark-bg)" in normalized
     assert normalized.count("min-height: 48px;") >= 2
     assert normalized.count("font-size: 1rem;") >= 3
 
