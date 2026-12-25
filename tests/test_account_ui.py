@@ -47,7 +47,7 @@ def test_cloud_configuration_shows_account_gate_before_training():
     )
     assert not at.exception, at.exception
     titles = " ".join(x.value for x in at.title)
-    assert "登录面试陪练官" in titles, titles
+    assert "欢迎回到面镜" in titles, titles
     labels = [b.label for b in at.button]
     assert "登录" in labels and "注册" in labels, labels
     assert "发送重置邮件" not in labels, "用户名账号没有真实邮箱，不能再显示邮件找回"
@@ -56,6 +56,54 @@ def test_cloud_configuration_shows_account_gate_before_training():
     assert "用户名" in input_labels and "密码" in input_labels, input_labels
     assert all("用户名" in label or "密码" in label for label in input_labels), input_labels
     print("OK 云端配置先进入账号入口")
+
+
+def test_auth_brand_theme_uses_celadon_tokens():
+    auth_css = (ROOT / "assets" / "auth.css").read_text(encoding="utf-8")
+    normalized = " ".join(auth_css.lower().split())
+    required_tokens = {
+        "--bg-page": "#0f1614",
+        "--bg-surface": "#18221f",
+        "--bg-elevated": "#1e2b27",
+        "--text-primary": "#f2f6f4",
+        "--text-secondary": "#b3c2bc",
+        "--accent": "#8ad8b4",
+        "--accent-ink": "#08251c",
+        "--border-control": "#637a72",
+        "--focus-ring": "#a9f0d4",
+        "--color-error": "#ff9c94",
+        "--accent-bright": "#a9f0d4",
+    }
+    for name, value in required_tokens.items():
+        assert f"{name}: {value};" in normalized, name
+    for old_neon in ("#c8f56a", "#c8f46b", "rgba(200, 245, 106"):
+        assert old_neon not in normalized, old_neon
+    assert "border-color: var(--focus-ring)" in normalized
+    assert "outline: 3px solid var(--focus-ring)" in normalized
+    assert "max-width: 420px !important;" in normalized
+    assert normalized.count("min-height: 48px;") >= 2
+    assert normalized.count("font-size: 1rem;") >= 3
+
+    source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert 'page_title="面镜 · AI 面试陪练与复盘"' in source
+    assert 'st.title("欢迎回到面镜")' in source
+    assert 'st.sidebar.title("面镜")' in source
+    assert 'st.sidebar.caption("AI 面试陪练与复盘")' in source
+    print("OK 登录页使用语义化青瓷镜面绿品牌变量")
+
+
+def test_access_gate_uses_mianjing_brand():
+    at = run_with_config(
+        "[llm]\nprovider=mock\n"
+        "[app]\ndata_dir=data\naccess_code=1234\n"
+    )
+    assert not at.exception, at.exception
+    titles = " ".join(item.value for item in at.title)
+    captions = " ".join(item.value for item in at.caption)
+    assert "面镜" in titles, titles
+    assert "AI 面试陪练与复盘" in captions, captions
+    assert "请输入访问码" in captions, captions
+    print("OK 访问码页使用面镜品牌与用途说明")
 
 
 def test_registration_validation_reports_all_problems_together():
@@ -168,6 +216,8 @@ def main():
     old = os.environ.get("INTERVIEW_COACH_CONFIG")
     try:
         test_cloud_configuration_shows_account_gate_before_training()
+        test_auth_brand_theme_uses_celadon_tokens()
+        test_access_gate_uses_mianjing_brand()
         test_registration_validation_reports_all_problems_together()
         test_auth_forms_use_expected_autocomplete_and_support_show_password()
         test_local_configuration_remains_offline_compatible()
