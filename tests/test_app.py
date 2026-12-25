@@ -104,24 +104,40 @@ def main():
                 caption.value for caption in at.caption
             )
             assert "AI 判断 ·" not in joined
-            assert "本轮面部与仪态观察" in joined
-            assert "本轮未采样面部/仪态数据" in ui_text
+            assert "本轮只改一件事" in joined, "反馈页顶部应只给一个练习重点"
+            assert "先把一件事讲完整" in joined, "太短回答应先练把一件事讲完整"
+            assert "本轮面部与仪态观察" not in joined, "未开启摄像头时不应显示面部占位卡片"
+            assert "本轮未采样面部/仪态数据" not in ui_text, "未采样时不再显示占位提示"
             assert "第 1 轮 · 本轮反馈" in joined, "反馈页应标明刚完成的轮次"
         else:
             assert "切题" in joined and "理由" in joined and "表达" in joined
             if i == 1:
                 assert "样例模式" in ui_text, "离线规则反馈必须明确标注为样例"
+                assert "本轮只改一件事" in joined, "反馈页顶部应给出一个练习重点"
+                fill_button = next(
+                    (b for b in at.button if b.label == "把补全模板填入重答框"),
+                    None,
+                )
+                assert fill_button is not None, "缺失成分应提供可填入的补全模板"
+                fill_button.click().run()
+                assert not at.exception, f"填入补全模板异常: {at.exception}"
                 reanswer_field = next(
                     field for field in at.text_area if field.label == "再答一遍"
                 )
+                assert "涉及" in reanswer_field.value and "真实" in reanswer_field.value, (
+                    f"补全模板应填入重答框：{reanswer_field.value!r}"
+                )
                 reanswer_field.set_value(
-                    "我负责组织迎新活动，统筹10名志愿者，最终到场80人。"
+                    "有一次我负责组织迎新活动，统筹10名志愿者，最终到场80人。"
                 )
                 click(at, "提交重答")
                 assert not at.exception, f"重答提交异常: {at.exception}"
                 comparison = " ".join(item.value for item in at.markdown)
+                comparison += " " + " ".join(item.value for item in at.caption)
                 assert "第一次回答原文" in comparison, "重答区应显示第一版完整原回答"
                 assert answer in comparison, "第一版原回答不能被省略"
+                assert "成分变化（程序判定）" in comparison, "重答后应显示成分变化"
+                assert "（补上）" in comparison, "补上缺失成分时应明确标注"
         if i < 3:
             click(at, "下一题")
             if i == 0:

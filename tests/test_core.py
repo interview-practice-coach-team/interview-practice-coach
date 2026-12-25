@@ -1432,6 +1432,82 @@ def test_reanswer_and_summary():
     check("总结能统计缺失成分", isinstance(s["top_missing"], list))
 
 
+def test_practice_focus():
+    print("== 只改一件事：练习重点 ==")
+    from core.components import component_summary
+
+    partial = {
+        "answer": "我负责组织迎新活动，最终80人参加。",
+        "answer_sufficient": True,
+        "components": component_summary("我负责组织迎新活动，最终80人参加。"),
+        "feedback": {"comments": {}},
+    }
+    focus = interview.practice_focus(partial)
+    check(
+        "有缺失成分时优先补缺失项",
+        focus["kind"] == "component" and focus["component"] == "具体经历",
+        str(focus),
+    )
+    check(
+        "缺失项给出补全模板和起句",
+        "活动中" in focus["template"] and bool(focus["starter"]),
+        str(focus),
+    )
+
+    complete_components = {
+        name: {"present": True, "evidence": []}
+        for name in ("具体经历", "自己的行动", "结果", "数字")
+    }
+    complete = {
+        "answer": "有一次，我负责组织迎新活动，最终80人参加。",
+        "answer_sufficient": True,
+        "components": complete_components,
+        "feedback": {},
+    }
+    improvement = {
+        "kind": "improvement",
+        "text": "补充判断依据，让结论更可核对。",
+        "quote": "最终80人参加",
+    }
+    focus2 = interview.practice_focus(complete, improvement)
+    check(
+        "无缺失成分时采用已核验改进建议",
+        focus2["kind"] == "improvement" and focus2["target"] == improvement["text"],
+        str(focus2),
+    )
+    check("改进建议保留原句引用", focus2["quote"] == improvement["quote"], str(focus2))
+
+    focus3 = interview.practice_focus(complete)
+    check(
+        "无改进建议时给出保持型建议",
+        focus3["kind"] == "maintain" and bool(focus3["template"]),
+        str(focus3),
+    )
+
+    short_turn = {
+        "answer": "是啥",
+        "answer_sufficient": False,
+        "components": component_summary("是啥"),
+    }
+    focus4 = interview.practice_focus(short_turn)
+    check(
+        "回答证据不足时先练把一件事讲完整",
+        focus4["kind"] == "basics" and "讲完整" in focus4["title"],
+        str(focus4),
+    )
+    empty_turn = {
+        "answer": "",
+        "answer_sufficient": False,
+        "components": component_summary(""),
+    }
+    focus5 = interview.practice_focus(empty_turn)
+    check(
+        "未作答时也能给出起步目标",
+        focus5["kind"] == "basics" and bool(focus5["target"]),
+        str(focus5),
+    )
+
+
 def test_asr_and_recorded_voice():
     print("== 语音转写与录音节奏 ==")
     import io
@@ -1526,6 +1602,7 @@ def main():
         test_requirement_and_followup_failures_share_one_retry()
         test_retry_on_missing_feedback_kind()
         test_reanswer_and_summary()
+        test_practice_focus()
         test_asr_and_recorded_voice()
         test_app_magic_safety()
         print("\nALL TESTS PASSED")

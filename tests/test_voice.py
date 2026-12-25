@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.voice import analyze_audio
+from core.voice import analyze_audio, analyze_microphone_sample
 
 
 def _make_wav(framerate: int = 16000) -> bytes:
@@ -58,6 +58,39 @@ def main():
 
     bad = analyze_audio(b"not a wav")
     check("无效输入返回 error", "error" in bad, str(bad))
+
+    print("== 麦克风试音自检 ==")
+
+    def tone_wav(amp: int, seconds: float, framerate: int = 16000) -> bytes:
+        n = int(framerate * seconds)
+        samples = [
+            int(amp * math.sin(2 * math.pi * 440 * i / framerate)) for i in range(n)
+        ]
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(framerate)
+            wf.writeframes(struct.pack(f"<{n}h", *samples))
+        return buf.getvalue()
+
+    normal = analyze_microphone_sample(tone_wav(8000, 2.0))
+    check("正常音量判定为 ok", normal.get("level") == "ok", str(normal))
+    check("自检给出正常提示", "正常" in normal.get("hint", ""), str(normal.get("hint")))
+    check("自检记录时长与音量", normal.get("duration_seconds") == 2.0 and normal.get("rms_dbfs", 0) < 0, str(normal))
+
+    quiet = analyze_microphone_sample(tone_wav(100, 2.0))
+    check("极低音量判定为 too_quiet", quiet.get("level") == "too_quiet", str(quiet))
+    check("低音量提示检查设备与距离", "麦克风" in quiet.get("hint", ""), str(quiet.get("hint")))
+
+    loud = analyze_microphone_sample(tone_wav(20000, 2.0))
+    check("过大音量判定为 loud", loud.get("level") == "loud", str(loud))
+
+    short = analyze_microphone_sample(tone_wav(8000, 0.5))
+    check("不足 1 秒判定为 too_short", short.get("level") == "too_short", str(short))
+
+    empty_sample = analyze_microphone_sample(b"")
+    check("空试音返回 error", "error" in empty_sample, str(empty_sample))
 
     print("\nVOICE TESTS PASSED")
 

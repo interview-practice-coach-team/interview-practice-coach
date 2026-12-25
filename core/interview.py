@@ -160,6 +160,118 @@ def timeout_turn(question: dict | str) -> dict:
     }
 
 
+FOCUS_COMPONENT_ORDER = ("结果", "数字", "自己的行动", "具体经历")
+FOCUS_COMPONENT_GUIDES = {
+    "结果": {
+        "title": "补一句可核对的结果",
+        "why": "程序核对：回答里还没有出现「结果」成分——行动之后带来了什么变化。",
+        "target": "在行动之后补充可核对的结果或变化",
+        "template": (
+            "在行动后加一句“最终……”：写清真实发生的变化（到场人数、通过率、耗时变化等）；"
+            "没有可核对的结果就说明目前还不确定，不要编造。"
+        ),
+        "starter": "我负责……，最终……（把省略号换成真实结果或变化；没有就写“目前还不确定”）。",
+    },
+    "数字": {
+        "title": "补一个真实可核对的数字",
+        "why": "程序核对：回答里还没有出现「数字」成分。",
+        "target": "补充一个真实可核对的数量、比例或时间",
+        "template": (
+            "补一个真实的数量或时间（如“10 人”“3 天”“提高了 20%”）；"
+            "没有真实数据就直说“具体数字记不清了”，不要编造。"
+        ),
+        "starter": "我负责……，涉及……（填真实人数、次数或时长），最终……。",
+    },
+    "自己的行动": {
+        "title": "说清你亲自做的一步",
+        "why": "程序核对：回答里还没有看到你本人亲自做了什么（例如“我负责”“我组织”）。",
+        "target": "用“我 + 具体动作”说清你亲自做的一步",
+        "template": (
+            "把“我们”改成“我”：用“我负责 / 我组织了……”说清你亲自做的一步，"
+            "以及当时为什么这样做。"
+        ),
+        "starter": "我负责……（说清你亲自做的一步），当时这样做的原因是……。",
+    },
+    "具体经历": {
+        "title": "补清具体经历背景",
+        "why": "程序核对：回答里还没有出现可核对的具体经历线索（时间、场景或你的角色）。",
+        "target": "补清具体经历：什么时候、什么场合、你担任什么角色",
+        "template": "开头补一句具体背景：“在大一上学期的一次……活动中，我担任……”。",
+        "starter": "在大一上学期的一次……活动中，我担任……，负责……，最终……。",
+    },
+}
+FOCUS_BASICS = {
+    "kind": "basics",
+    "component": "",
+    "title": "先把一件事讲完整",
+    "why": "本题还没有形成可评价的回答（未作答或内容太少）。先用 2—3 句讲清一件具体的事。",
+    "target": "先用 2—3 句讲清一件具体经历：场景、你亲自做的行动和结果",
+    "template": (
+        "用 2—3 句按“场景 → 我亲自做的行动 → 最后的结果”把一件事讲完整；"
+        "没有真实数据不要编造。"
+    ),
+    "starter": "我的观点是……。举一个具体例子：我负责……，最终……。",
+}
+
+
+def practice_focus(turn: dict, improvement_comment: dict | None = None) -> dict:
+    """挑出本轮最值得先改的一件事，返回有原文依据、可执行的练习目标。
+
+    不生成分数也不判断情绪：缺失成分由程序核对；改进建议由调用方传入
+    已通过原文和具体性核验的 improvement 评语，未核验的评语不会进入这里。
+    """
+    answer = str(turn.get("answer", "") or "").strip()
+    sufficient = turn.get("answer_sufficient")
+    components = turn.get("components") or {}
+    missing = [
+        name
+        for name in FOCUS_COMPONENT_ORDER
+        if isinstance(components.get(name), dict) and not components[name].get("present")
+    ]
+    if not answer or sufficient is False:
+        return {**FOCUS_BASICS, "missing": missing, "quote": ""}
+    if missing:
+        guide = FOCUS_COMPONENT_GUIDES[missing[0]]
+        return {
+            **guide,
+            "kind": "component",
+            "component": missing[0],
+            "missing": missing,
+            "quote": "",
+        }
+    if isinstance(improvement_comment, dict):
+        text = str(improvement_comment.get("text", "") or "").strip()
+        quote = str(improvement_comment.get("quote", "") or "").strip()
+        if text:
+            return {
+                "kind": "improvement",
+                "component": "",
+                "missing": missing,
+                "title": "把这条改进点用进下一版回答",
+                "why": "经过原文核验的改进建议：" + text,
+                "target": text,
+                "template": (
+                    "先不改其他部分，只把这条建议落到下一版回答里；"
+                    "写完对照回答原句，检查是否真的改到了。"
+                ),
+                "starter": "",
+                "quote": quote,
+            }
+    suggestion = str((turn.get("feedback") or {}).get("suggestion", "") or "").strip()
+    return {
+        "kind": "maintain",
+        "component": "",
+        "missing": missing,
+        "title": "保持结构，再补一个可核对细节",
+        "why": "四项表达成分都已出现，回答证据也足以评价。",
+        "target": suggestion or "保持当前结构，再补充一个可核对细节",
+        "template": suggestion
+        or "下一次保持“结论—行动—结果”的结构，并检查每个结果是否都有真实依据。",
+        "starter": "",
+        "quote": "",
+    }
+
+
 def _new_id() -> str:
     import os
 
