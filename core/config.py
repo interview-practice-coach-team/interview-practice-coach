@@ -96,7 +96,7 @@ def load_config(path: str | Path = "config.ini") -> dict:
         "data_dir": "data",
         "scene": "学生组织面试",
         "min_rounds": 4,
-        "asr_model": "base",
+        "asr_model": "small",
         "access_code": "",
         "supabase_url": "",
         "supabase_anon_key": "",

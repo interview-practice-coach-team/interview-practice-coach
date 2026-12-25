@@ -84,10 +84,11 @@ API_PROVIDERS = {
     },
 }
 
+# 准确率优先：默认使用最准的 small；tiny 仍可手动选择，但不再作为默认模式。
 ASR_PROFILES = {
-    "最快（tiny，准确率略低）": ("tiny", 1),
-    "均衡（base，默认）": ("base", 3),
-    "最准（small，首次下载和转写更慢）": ("small", 5),
+    "最准（small，推荐）": ("small", 5),
+    "均衡（base）": ("base", 3),
+    "最快（tiny，准确率较低）": ("tiny", 1),
 }
 
 if "account_session" not in st.session_state:
@@ -453,6 +454,20 @@ def clear_face_reference() -> None:
     st.session_state.face_live_epoch += 1
 
 
+def transcribe_recording(audio_bytes: bytes, model_name: str, beam_size: int) -> tuple[dict, dict]:
+    """转写一段录音并分析口语节奏；首次使用某模型时自动下载缓存。"""
+    with st.spinner("正在转写并分析节奏…"):
+        asr_res = asr.transcribe(
+            audio_bytes,
+            model_name=model_name,
+            beam_size=beam_size,
+        )
+        rhythm = voice.analyze_recorded_audio(
+            audio_bytes, reference_text=asr_res.get("text", "")
+        )
+    return asr_res, rhythm
+
+
 @st.fragment(run_every=1)
 def render_live_face_panel(epoch: int) -> None:
     try:
@@ -469,6 +484,15 @@ def render_live_face_panel(epoch: int) -> None:
         media_stream_constraints={"video": True, "audio": False},
     )
     if ctx.video_processor is None:
+        state = getattr(ctx, "state", None)
+        if bool(getattr(state, "signalling", False)):
+            st.caption("正在连接摄像头…连接成功后开始每约 0.3 秒采样一帧。")
+        else:
+            st.info(
+                "点击上方 START 并允许浏览器使用摄像头后开始采样。"
+                "如果一直停在连接中（云端或校园网可能拦截 WebRTC），请改用「拍照采样」，"
+                "反馈页同样会统计看镜头、低头/侧脸和微笑帧占比。"
+            )
         st.caption(
             "启动后约每秒采样 3 帧；照片和视频仅用于当前会话内存分析，"
             "应用不将其保存为文件、训练记录或 Supabase，只保留聚合统计指标。"
@@ -480,11 +504,13 @@ def render_live_face_panel(epoch: int) -> None:
     st.session_state.live_face_stats = stats
     st.caption(
         f"已采样 {stats['frames']} 帧 · 检测到人脸 {_pct(stats['face_present_ratio'])} · "
-        f"看镜头 {_pct(stats['looking_ratio'])} · 低头 {_pct(stats['head_down_ratio'])}"
+        f"看镜头 {_pct(stats.get('looking_ratio'))} · 低头 {_pct(stats.get('head_down_ratio'))} · "
+        f"微笑 {_pct(stats.get('smile_frame_ratio'))}"
     )
     st.caption(
         f"明显偏离镜头 {int(stats.get('away_events') or 0)} 次 · "
-        f"最长连续偏离约 {float(stats.get('longest_away_seconds') or 0):.1f} 秒"
+        f"最长连续偏离约 {float(stats.get('longest_away_seconds') or 0):.1f} 秒。"
+        "提交回答后，这些统计会写入反馈页的「本轮面部与仪态观察」。"
     )
     if stats.get("face_detector"):
         st.caption(f"当前人脸检测：{stats['face_detector']}")
@@ -925,10 +951,12 @@ def render_face_stats(turn: dict):
         frames = int(stats.get("frames", 0))
         face_frames = int(stats.get("face_frames", 0))
         face_ratio = stats.get("face_present_ratio")
-        columns = st.columns(3)
+        smile_ratio = stats.get("smile_frame_ratio")
+        columns = st.columns(4)
         columns[0].metric("采样帧数", frames)
         columns[1].metric("检测到人脸", f"{face_frames} / {frames}")
         columns[2].metric("人脸检测帧占比", percent(face_ratio))
+        columns[3].metric("微笑帧占比", percent(smile_ratio))
         columns = st.columns(3)
         columns[0].metric("正对摄像头参考", percent(stats.get("looking_ratio")))
         columns[1].metric(
@@ -940,11 +968,27 @@ def render_face_stats(turn: dict):
             f"{float(stats.get('longest_away_seconds') or 0):.1f}s",
         )
         engine = stats.get("engine") or "未记录"
+        if isinstance(smile_ratio, (int, float)):
+            smile_note = f"微笑帧占比 {percent(smile_ratio)}（出现笑容特征的帧占比）"
+        else:
+            smile_note = "当前引擎不提供微笑参考"
         st.caption(
-            f"采样引擎：{engine}。低头 {percent(stats.get('head_down_ratio'))}，"
+            f"采样引擎：{engine}。{smile_note}；低头 {percent(stats.get('head_down_ratio'))}，"
             f"侧脸 {percent(stats.get('side_ratio'))}。偏离统计按约 0.3 秒采样估算；"
-            "正对摄像头是姿态/睁眼估算，不是眼动追踪；这些指标不代表情绪、自信程度或面试表现。"
+            "微笑、正对摄像头都是可解释的行为参考（正对摄像头是姿态/睁眼估算，不是眼动追踪），"
+            "不代表情绪、自信程度或面试表现。"
         )
+        if face_frames >= 5 and isinstance(smile_ratio, (int, float)):
+            if smile_ratio < 0.1:
+                st.info(
+                    "表情参考：本轮检测到微笑的帧较少。可选练习：开场问候和结尾保持自然表情、"
+                    "尽量看向镜头；此项只作行为参考，不作为评分依据。"
+                )
+            else:
+                st.info(
+                    f"表情参考：约 {round(smile_ratio * 100)}% 的采样帧检测到微笑，"
+                    "属于自然表情参考，不作为评分依据。"
+                )
 
 
 def render_job_competency_map(items: list[dict]):
@@ -1039,15 +1083,16 @@ def render_summary(rec: dict):
         if face_stats:
             look = _avg([fs.get("looking_ratio") for fs in face_stats])
             down = _avg([fs.get("head_down_ratio") for fs in face_stats])
+            smile = _avg([fs.get("smile_frame_ratio") for fs in face_stats])
             away_events = sum(int(fs.get("away_events") or 0) for fs in face_stats)
             longest_away = max(
                 [float(fs.get("longest_away_seconds") or 0) for fs in face_stats] or [0]
             )
-            st.markdown("**仪态（多帧采样）**")
+            st.markdown("**面部表情与仪态（多帧采样）**")
             st.caption(
                 f"共 {len(face_stats)} 轮采样：看镜头占比约 {_pct(look)}，"
-                f"低头占比约 {_pct(down)}；明显偏离镜头 {away_events} 次，"
-                f"最长约 {longest_away:.1f} 秒。"
+                f"低头占比约 {_pct(down)}，微笑帧占比约 {_pct(smile)}；"
+                f"明显偏离镜头 {away_events} 次，最长约 {longest_away:.1f} 秒。"
             )
         if voice_stats:
             rates = [r.get("speech_rate") for r in voice_stats if r.get("speech_rate") is not None]
@@ -1311,7 +1356,11 @@ elif st.session_state.stage in ("answering", "feedback"):
         timer_expired = bool(limits.get("enabled") and timer_state.get("phase") == "expired")
         waiting_to_answer = bool(limits.get("enabled") and timer_state.get("phase") == "thinking")
 
-        with st.expander("仪态参考（可选，需摄像头）"):
+        with st.expander("面部表情与仪态参考（可选，需摄像头）"):
+            st.caption(
+                "开启后，提交回答时反馈页会生成「本轮面部与仪态观察」："
+                "是否看镜头、低头/侧脸、微笑帧占比等客观行为参考，不做情绪、自信或面试表现判断。"
+            )
             sampling_mode = st.radio(
                 "采样方式",
                 ("拍照采样", "连续摄像头"),
@@ -1344,7 +1393,8 @@ elif st.session_state.stage in ("answering", "feedback"):
                     st.caption(
                         f"看镜头 {_pct(stats.get('looking_ratio'))} · "
                         f"低头 {_pct(stats.get('head_down_ratio'))} · "
-                        f"侧脸 {_pct(stats.get('side_ratio'))}"
+                        f"侧脸 {_pct(stats.get('side_ratio'))} · "
+                        f"微笑 {_pct(stats.get('smile_frame_ratio'))}（提交后计入本轮反馈）"
                     )
                 if photo is not None or shots:
                     if st.button("清除并重新拍摄", key="clear_face_shots"):
@@ -1367,14 +1417,17 @@ elif st.session_state.stage in ("answering", "feedback"):
 
             if mode == "口头回答":
                 st.markdown("**口头回答**：录音后自动转写，转写会进入下方回答框，可继续修改。")
-                configured_model = str(cfg.get("asr_model", "base"))
+                configured_model = str(cfg.get("asr_model", "small")).strip().lower()
                 profile_labels = list(ASR_PROFILES)
-                default_profile = (
-                    profile_labels[0]
-                    if configured_model == "tiny"
-                    else profile_labels[2]
-                    if configured_model == "small"
-                    else profile_labels[1]
+                # 准确率优先：默认「最准（small）」。旧云端 Secrets 里若仍写着 tiny，也不再
+                # 作为默认（避免继续落到准确率最低的模式），仅在手动选择时使用。
+                default_model = (
+                    configured_model if configured_model in ("base", "small") else "small"
+                )
+                default_profile = next(
+                    label
+                    for label, (model_name, _) in ASR_PROFILES.items()
+                    if model_name == default_model
                 )
                 profile_label = st.selectbox(
                     "语音识别模式",
@@ -1382,9 +1435,16 @@ elif st.session_state.stage in ("answering", "feedback"):
                     index=profile_labels.index(default_profile),
                     key=f"asr_profile_{round_no}",
                     disabled=timer_expired,
-                    help="更快模式启动快但准确率略低；最准模式首次需要下载更大的本地模型。",
+                    help=(
+                        "默认「最准（small）」；首次使用某个模式需要下载本地模型"
+                        "（small 约 460MB、base 约 140MB、tiny 约 75MB），同一次运行内复用。"
+                    ),
                 )
                 asr_model, asr_beam = ASR_PROFILES[profile_label]
+                st.caption(
+                    "录音小贴士：在安静环境靠近麦克风，说完稍停半秒再点停止。"
+                    "识别不准时切到「最准（small）」后点「用当前模式重新转写」，也可以直接修改下方文字。"
+                )
                 audio = st.audio_input(
                     "录音",
                     key=f"voice_recorder_{round_no}",
@@ -1394,15 +1454,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                     data = audio.getvalue()
                     sig = hashlib.md5(data).hexdigest()
                     if st.session_state.get("voice_audio_id") != sig:
-                        with st.spinner("正在转写并分析节奏…"):
-                            asr_res = asr.transcribe(
-                                data,
-                                model_name=asr_model,
-                                beam_size=asr_beam,
-                            )
-                            rhythm = voice.analyze_recorded_audio(
-                                data, reference_text=asr_res.get("text", "")
-                            )
+                        asr_res, rhythm = transcribe_recording(data, asr_model, asr_beam)
                         st.session_state.voice_asr = asr_res
                         st.session_state.voice_rhythm = rhythm
                         st.session_state.voice_transcript = asr_res.get("text", "")
@@ -1411,12 +1463,59 @@ elif st.session_state.stage in ("answering", "feedback"):
                         st.session_state[draft_key] = asr_res.get("text", "")
                     if st.session_state.get("voice_audio"):
                         blob, mime = st.session_state.voice_audio
-                        st.audio(blob, format=mime) if mime else st.audio(blob)
+                        # 必须写成 if/else 语句：裸写三元表达式会被 Streamlit magic
+                        # 当成 st.write(DeltaGenerator)，触发 st.help 把整段类文档打印到页面。
+                        if mime:
+                            st.audio(blob, format=mime)
+                        else:
+                            st.audio(blob)
                     a = st.session_state.get("voice_asr") or {}
+                    used_model = a.get("model")
+                    has_audio = bool(st.session_state.get("voice_audio"))
+                    need_model_switch = bool(
+                        used_model
+                        and used_model != asr_model
+                        and has_audio
+                        and not timer_expired
+                    )
+                    need_retry = bool(
+                        a.get("error")
+                        and a.get("engine") != "none"
+                        and has_audio
+                        and not timer_expired
+                        and not need_model_switch
+                    )
+                    if need_model_switch or need_retry:
+                        if need_model_switch:
+                            st.caption(
+                                f"当前文字由模型 {used_model} 转写，与当前选择的 {asr_model} 不同。"
+                            )
+                            retry_label = "用当前模式重新转写这段录音"
+                        else:
+                            st.caption(
+                                "这段录音已保留，可直接重试转写；也可切换识别模式后再试。"
+                            )
+                            retry_label = "重试转写这段录音"
+                        if st.button(
+                            retry_label,
+                            key=f"retranscribe_voice_{round_no}",
+                        ):
+                            blob, _mime = st.session_state.voice_audio
+                            asr_res, rhythm = transcribe_recording(blob, asr_model, asr_beam)
+                            st.session_state.voice_asr = asr_res
+                            st.session_state.voice_rhythm = rhythm
+                            st.session_state.voice_transcript = asr_res.get("text", "")
+                            st.session_state[draft_key] = asr_res.get("text", "")
+                            st.rerun()
                     if a.get("engine") == "none":
                         st.info("未安装语音识别，可在下方手动输入；停顿和语速仍按录音计算。")
                     elif a.get("error"):
                         st.warning(a["error"])
+                    elif not (a.get("text") or "").strip():
+                        st.warning(
+                            "没有识别到清晰语音：请靠近麦克风重录，或切换「最准（small）」后重新转写；"
+                            "也可以直接在下方输入。"
+                        )
                     r = st.session_state.get("voice_rhythm") or {}
                     if r and "error" not in r:
                         breakdown = "、".join(
@@ -1434,9 +1533,14 @@ elif st.session_state.stage in ("answering", "feedback"):
                     elif r.get("error"):
                         st.caption(r["error"])
                     if a.get("confidence") is not None:
-                        st.caption(f"转写置信度参考：{a['confidence']}（受咬字、口音和环境影响的估计值）")
+                        model_note = f"模型 {used_model} · " if used_model else ""
+                        st.caption(
+                            f"本次转写：{model_note}置信度参考 {a['confidence']}"
+                            "（受咬字、口音和环境影响的估计值）"
+                        )
                     voice_payload = {
                         "asr_engine": a.get("engine"),
+                        "asr_model": used_model,
                         "asr_confidence": a.get("confidence"),
                         "rhythm": r,
                     }

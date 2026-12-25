@@ -1471,6 +1471,29 @@ def test_asr_and_recorded_voice():
     check("无效录音优雅失败", "error" in bad, str(bad))
 
 
+def test_app_magic_safety():
+    print("== Streamlit magic 安全 ==")
+    import ast
+
+    source = (ROOT / "app.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    bad = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Expr):
+            continue
+        value = node.value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            continue
+        if isinstance(value, ast.Call):
+            continue
+        bad.append((getattr(node, "lineno", 0), type(value).__name__))
+    check(
+        "app.py 不含会被 magic 包装的裸表达式（如三元表达式）",
+        not bad,
+        str(bad),
+    )
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         tmpdir = Path(td)
@@ -1504,6 +1527,7 @@ def main():
         test_retry_on_missing_feedback_kind()
         test_reanswer_and_summary()
         test_asr_and_recorded_voice()
+        test_app_magic_safety()
         print("\nALL TESTS PASSED")
 
 

@@ -70,6 +70,12 @@ def test_timer_thinking_mode_switch_and_expired_submit():
     )
     assert "最准" in " ".join(profile.options), profile.options
     assert "最快" in " ".join(profile.options), profile.options
+    assert "最准" in str(profile.value), f"默认识别模式应为 small：{profile.value}"
+    captions = " ".join(item.value for item in at.caption)
+    assert "录音小贴士" in captions, captions
+    assert "用当前模式重新转写" in captions, captions
+    source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "面部表情与仪态参考（可选，需摄像头）" in source
 
     timer = dict(at.session_state["round_timer"])
     timer["phase"] = "expired"
