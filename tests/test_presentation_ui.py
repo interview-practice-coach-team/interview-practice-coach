@@ -72,12 +72,15 @@ def test_project_defense_requires_ppt_then_shows_slide_evidence():
     )
     click(at, "开始训练")
     assert not at.exception, at.exception
-    visible = " ".join(item.value for item in at.markdown)
     captions = " ".join(item.value for item in at.caption)
-    assert "问题依据：PPT 第 2 页" in visible, visible
+    details = next(
+        item for item in at.expander if item.label == "查看本题依据与承接说明"
+    )
+    assert details.proto.expanded is False
+    assert "问题依据：PPT 第 2 页" in captions, captions
     assert "该页原句（已核验）：我负责接口联调，响应时间降低60%" in captions, captions
     assert "项目 PPT：2 页" in captions, captions
-    print("OK 项目答辩要求 PPT 并展示已核验页码与原句")
+    print("OK 项目答辩要求 PPT，并将已核验页码与原句折叠展示")
 
 
 def main():

@@ -1092,7 +1092,12 @@ if st.session_state.stage == "setup":
             scene = st.selectbox("面试场景", options=scene_names, index=default_idx)
             role = st.text_input("你的角色", value="候选人")
             goal = st.text_input("这次想练什么", value="练习用具体事例回答问题，而不是空泛表态")
-            background = st.text_input("必要背景（可选）", value="", placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员")
+            background = st.text_area(
+                "必要背景（可选）",
+                value="",
+                height="content",
+                placeholder="例如：面试的是学生会宣传部，之前做过班级文体委员",
+            )
             presentation_file = st.file_uploader(
                 "项目答辩 PPT（选择项目答辩时必填，仅支持 .pptx）",
                 type=["pptx"],
@@ -1259,31 +1264,34 @@ elif st.session_state.stage in ("answering", "feedback"):
     with st.container(border=True):
         st.markdown(f"#### 第 {round_label} 轮 · {phase_label}")
         st.markdown(f"### {q['question']}")
+        basis_notes: list[tuple[str, str]] = []
         if q.get("fallback_used"):
             st.info(q.get("fallback_reason") or "本题已改用程序生成的安全追问。")
             if not q.get("requirement_quote") and not q.get("slide_number"):
-                st.caption("本题由程序兜底承接，不是模型生成的岗位依据。")
+                basis_notes.append(("程序说明", "本题由程序兜底承接，不是模型生成的岗位依据。"))
         if q.get("competency_name"):
             st.markdown(f"**本题考察能力：{q['competency_name']}**")
-            st.caption(f"对应招聘要求：{q.get('requirement_quote', '')}")
+            basis_notes.append(("对应招聘要求", q.get("requirement_quote", "")))
         if rec.get("job_description"):
             if q.get("check", {}).get("requirement_quote_ok") is True:
-                st.caption(f"岗位依据（已核验）：{q.get('requirement_quote', '')}")
+                basis_notes.append(("岗位依据（已核验）", q.get("requirement_quote", "")))
             elif interviewer.provider == "mock":
                 st.info("当前为样例模式，题目固定，未根据 JD 定制。")
             elif q.get("check", {}).get("requirement_quote_ok") is None:
-                st.caption("未找到可核验的 JD 原文依据；这道题按通用岗位问题参考。")
+                basis_notes.append(("岗位依据", "未找到可核验的 JD 原文依据；这道题按通用岗位问题参考。"))
             else:
                 st.warning("这道问题给出的 JD 原文依据未通过核验，请先按通用练习题参考。")
         elif rec.get("job_title"):
-            if interviewer.provider == "mock":
-                st.caption("样例模式使用固定问题；没有提供 JD，无法验证岗位针对性。")
-            else:
-                st.caption("按岗位名称生成通用练习问题；没有提供 JD，不代表特定公司的面试题。")
+            basis_notes.append((
+                "岗位说明",
+                "样例模式使用固定问题；没有提供 JD，无法验证岗位针对性。"
+                if interviewer.provider == "mock"
+                else "按岗位名称生成通用练习问题；没有提供 JD，不代表特定公司的面试题。",
+            ))
         if q.get("followup_quote"):
             ok = q.get("check", {}).get("followup_quote_ok")
             mark = "已核验" if ok else "待核验"
-            st.caption(f"追问承接上文：{q['followup_quote']}（{mark}）")
+            basis_notes.append(("追问承接上文", f"{q['followup_quote']}（{mark}）"))
         slide_checks = q.get("check", {}) or {}
         if (
             q.get("slide_number")
@@ -1291,16 +1299,22 @@ elif st.session_state.stage in ("answering", "feedback"):
             and slide_checks.get("presentation_quote_ok") is True
         ):
             focus = q.get("focus_dimension") or "核心主张"
-            st.markdown(
-                f"**问题依据：PPT 第 {q['slide_number']} 页 · 关注方向：{focus}**"
-            )
-            st.caption(
-                f"该页原句（已核验）：{q.get('presentation_quote', '')}"
-            )
+            basis_notes.append((
+                "问题依据",
+                f"PPT 第 {q['slide_number']} 页 · 关注方向：{focus}",
+            ))
+            basis_notes.append((
+                "该页原句（已核验）",
+                q.get("presentation_quote", ""),
+            ))
         elif q.get("slide_number"):
             st.warning("这道题的 PPT 页码或原句未通过核验，不能当作项目事实。")
         elif q.get("focus_dimension"):
-            st.caption(f"本题关注方向：{q['focus_dimension']}")
+            basis_notes.append(("本题关注方向", q["focus_dimension"]))
+        if basis_notes:
+            with st.expander("查看本题依据与承接说明", expanded=False):
+                for label, detail in basis_notes:
+                    st.caption(f"{label}：{detail}")
 
     if st.session_state.stage == "answering":
         limits = rec.get("time_limits") or {}
@@ -1416,7 +1430,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                     if a.get("engine") == "none":
                         st.info("未安装语音识别，可在下方手动输入；停顿和语速仍按录音计算。")
                     elif a.get("error"):
-                        st.warning(a["error"])
+                        st.warning("本次语音识别没有成功。请重新录音，或直接在下方输入文字。")
                     r = st.session_state.get("voice_rhythm") or {}
                     if r and "error" not in r:
                         breakdown = "、".join(
@@ -1432,7 +1446,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                         if r.get("hint"):
                             st.info(f"节奏建议：{r['hint']}")
                     elif r.get("error"):
-                        st.caption(r["error"])
+                        st.caption("暂未生成语音节奏数据，不影响在下方继续输入文字。")
                     if a.get("confidence") is not None:
                         st.caption(f"转写置信度参考：{a['confidence']}（受咬字、口音和环境影响的估计值）")
                     voice_payload = {
@@ -1445,7 +1459,7 @@ elif st.session_state.stage in ("answering", "feedback"):
                 st.markdown("#### 轮到你回答")
                 answer = st.text_area(
                     "转写结果（可编辑）" if mode == "口头回答" else "你的回答",
-                    height=150,
+                    height="content" if mode == "口头回答" else 150,
                     key=draft_key,
                     disabled=timer_expired,
                     placeholder=(
