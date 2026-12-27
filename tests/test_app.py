@@ -111,17 +111,32 @@ def main():
             assert "切题" in joined and "理由" in joined and "表达" in joined
             if i == 1:
                 assert "样例模式" in ui_text, "离线规则反馈必须明确标注为样例"
+                assert "本轮唯一练习重点" in joined
+                assert any(
+                    button.label == "把示范句式填进重答框" for button in at.button
+                ), [button.label for button in at.button]
+                click(at, "把示范句式填进重答框")
+                assert not at.exception, at.exception
                 reanswer_field = next(
                     field for field in at.text_area if field.label == "再答一遍"
                 )
+                assert reanswer_field.value == at.session_state["reanswer_input"]
+                assert "……" in reanswer_field.value, reanswer_field.value
                 reanswer_field.set_value(
                     "我负责组织迎新活动，统筹10名志愿者，最终到场80人。"
                 )
                 click(at, "提交重答")
                 assert not at.exception, f"重答提交异常: {at.exception}"
-                comparison = " ".join(item.value for item in at.markdown)
+                comparison = (
+                    " ".join(item.value for item in at.markdown)
+                    + " "
+                    + " ".join(item.value for item in at.caption)
+                )
                 assert "第一次回答原文" in comparison, "重答区应显示第一版完整原回答"
                 assert answer in comparison, "第一版原回答不能被省略"
+                assert "最近一次重答结果" in comparison
+                assert "成分变化" in comparison
+                assert "本次只练这一件事" in comparison
         if i < 3:
             click(at, "下一题")
             if i == 0:

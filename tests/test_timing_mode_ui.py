@@ -49,10 +49,15 @@ def test_timer_thinking_mode_switch_and_expired_submit():
     click(at, "开始训练")
     assert not at.exception, at.exception
 
-    visible_info = " ".join(item.value for item in at.info)
-    assert "思考时间" in visible_info, visible_info
+    timer_html = " ".join(item.value for item in at.markdown)
+    assert "思考时间" in timer_html, timer_html[-1200:]
+    assert 'class="timer-hud timer-thinking"' in timer_html, timer_html[-1200:]
+    assert "timer-sound-thinking" in timer_html, "开始思考时应有一次轻提示音"
     click(at, "提前开始回答")
     assert not at.exception, at.exception
+    timer_html = " ".join(item.value for item in at.markdown)
+    assert 'class="timer-hud timer-answering"' in timer_html, timer_html[-1200:]
+    assert "timer-sound-answering" in timer_html, "开始作答时应有一次轻提示音"
 
     answer_radio = next(
         field for field in at.radio if field.label == "回答方式（本题内可随时切换）"
@@ -79,6 +84,9 @@ def test_timer_thinking_mode_switch_and_expired_submit():
     at.session_state["round_timer"] = timer
     at.run()
     assert not at.exception, at.exception
+    timer_html = " ".join(item.value for item in at.markdown)
+    assert 'class="timer-hud timer-expired"' in timer_html, timer_html[-1200:]
+    assert "timer-sound-timeup" in timer_html, "到时应有结束提示音"
     expired_field = next(
         field for field in at.text_area if field.label == "转写结果（可编辑）"
     )
@@ -97,8 +105,26 @@ def test_timer_thinking_mode_switch_and_expired_submit():
     print("OK 限时思考、模式切换保留草稿、到时后禁止编辑仍可提交")
 
 
+def test_timer_sound_can_be_muted():
+    at = run_app()
+    sound = next(
+        field for field in at.checkbox if str(field.label).startswith("开启限时提示音")
+    )
+    sound.set_value(False)
+    next(
+        field for field in at.checkbox if field.label == "启用思考与回答限时"
+    ).set_value(True)
+    click(at, "开始训练")
+    assert not at.exception, at.exception
+    timer_html = " ".join(item.value for item in at.markdown)
+    assert "提示音已关闭" in timer_html, timer_html[-1200:]
+    assert "<audio" not in timer_html, "关闭提示音后不应再输出音频标签"
+    print("OK 提示音可关闭，关闭后只保留视觉倒计时")
+
+
 def main():
     test_timer_thinking_mode_switch_and_expired_submit()
+    test_timer_sound_can_be_muted()
     print("\nTIMING MODE UI TESTS PASSED")
 
 

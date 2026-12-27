@@ -46,11 +46,17 @@ jobs:
       - name: Run core tests
         run: python tests/test_core.py
 
+      - name: Run reanswer growth tests
+        run: python tests/test_reanswer_growth.py
+
       - name: Run round-budget tests
         run: python tests/test_round_budget.py
 
       - name: Run timing-state tests
         run: python tests/test_timing.py
+
+      - name: Run timer audio tests
+        run: python tests/test_timer_audio.py
 
       - name: Run student-org question-bank tests
         run: python tests/test_question_bank.py
@@ -66,6 +72,9 @@ jobs:
 
       - name: Run face-tracking logic tests
         run: python tests/test_face_tracker.py
+
+      - name: Run live face UI structure tests
+        run: python tests/test_live_face_ui.py
 
       - name: Run voice-timing tests
         run: python tests/test_voice.py

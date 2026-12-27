@@ -33,6 +33,7 @@ from core import (
     repository,
     storage,
     timing,
+    timer_audio,
     trends,
     voice,
 )
@@ -404,12 +405,24 @@ if "live_face_stats" not in st.session_state:
     st.session_state.live_face_stats = None
 if "face_live_epoch" not in st.session_state:
     st.session_state.face_live_epoch = 0
+if "live_face_processor" not in st.session_state:
+    st.session_state.live_face_processor = None
+if "live_face_conn" not in st.session_state:
+    st.session_state.live_face_conn = None
+if "live_face_signalling_since" not in st.session_state:
+    st.session_state.live_face_signalling_since = None
 if "success_msg" not in st.session_state:
     st.session_state.success_msg = None
 if "review_status" not in st.session_state:
     st.session_state.review_status = None
 if "round_timer" not in st.session_state:
     st.session_state.round_timer = None
+if "timer_sound_enabled" not in st.session_state:
+    st.session_state.timer_sound_enabled = True
+if "timer_audio_phase" not in st.session_state:
+    st.session_state.timer_audio_phase = None
+if "timer_last_tick_remaining" not in st.session_state:
+    st.session_state.timer_last_tick_remaining = None
 for _k in ("voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio"):
     if _k not in st.session_state:
         st.session_state[_k] = None
@@ -451,11 +464,18 @@ def attach_face_stats(turn: dict) -> None:
 def clear_face_reference() -> None:
     st.session_state.face_shots = []
     st.session_state.live_face_stats = None
+    st.session_state.live_face_processor = None
+    st.session_state.live_face_conn = None
+    st.session_state.live_face_signalling_since = None
     st.session_state.face_live_epoch += 1
 
 
-@st.fragment(run_every=1)
 def render_live_face_panel(epoch: int) -> None:
+    """渲染稳定的 WebRTC 摄像头控件；状态与统计由独立 fragment 轮询。
+
+    WebRTC 组件本身不能放在每秒重跑的 fragment 里，否则连接中的重绘会
+    放大云端网络抖动、甚至让用户误以为摄像头反复掉线。
+    """
     try:
         from streamlit_webrtc import webrtc_streamer
 
@@ -469,19 +489,62 @@ def render_live_face_panel(epoch: int) -> None:
         video_processor_factory=LiveFaceProcessor,
         media_stream_constraints={"video": True, "audio": False},
     )
-    if ctx.video_processor is None:
-        st.caption(
-            "启动后约每秒采样 3 帧；照片和视频仅用于当前会话内存分析，"
-            "应用不将其保存为文件、训练记录或 Supabase，只保留聚合统计指标。"
-            "不启用摄像头也可以正常完成文字训练。"
-        )
+    state = getattr(ctx, "state", None)
+    st.session_state.live_face_processor = getattr(ctx, "video_processor", None)
+    st.session_state.live_face_conn = {
+        "playing": bool(getattr(state, "playing", False)),
+        "signalling": bool(getattr(state, "signalling", False)),
+        "updated_at": time.time(),
+    }
+    if st.session_state.live_face_processor is None:
+        render_live_face_wait_status()
         return
+    render_live_face_stats()
 
-    stats = ctx.video_processor.snapshot()
+
+@st.fragment(run_every=1)
+def render_live_face_wait_status() -> None:
+    """在等待授权或建立 WebRTC 连接时给出可操作的状态说明。"""
+    if st.session_state.get("live_face_processor") is not None:
+        return
+    conn = st.session_state.get("live_face_conn") or {}
+    signalling = bool(conn.get("signalling"))
+    if signalling:
+        since = st.session_state.get("live_face_signalling_since")
+        if not isinstance(since, (int, float)):
+            since = time.time()
+            st.session_state.live_face_signalling_since = since
+        waited = max(0.0, time.time() - float(since))
+        if waited >= 8:
+            st.warning(
+                "摄像头连接已等待超过 8 秒：校园网、公司网络或云端代理可能拦截了 WebRTC。"
+                "请改选「拍照采样」，它同样会统计看镜头、低头/侧脸等参考指标。"
+            )
+        else:
+            st.caption("正在连接摄像头并等待浏览器授权…连接成功后开始每约 0.3 秒采样一帧。")
+    else:
+        st.session_state.live_face_signalling_since = None
+        st.info(
+            "点击上方 START 并允许浏览器使用摄像头后开始采样。"
+            "如果一直停在连接中，请改选「拍照采样」；不启用摄像头也可以正常完成文字训练。"
+        )
+    st.caption(
+        "启动后约每秒采样 3 帧；照片和视频仅用于当前会话内存分析，"
+        "应用不将其保存为文件、训练记录或 Supabase，只保留聚合统计指标。"
+    )
+
+
+@st.fragment(run_every=1)
+def render_live_face_stats() -> None:
+    """只轮询处理器的聚合统计，不重新声明 WebRTC 组件。"""
+    processor = st.session_state.get("live_face_processor")
+    if processor is None or st.session_state.get("stage") != "answering":
+        return
+    stats = processor.snapshot()
     st.session_state.live_face_stats = stats
     st.caption(
         f"已采样 {stats['frames']} 帧 · 检测到人脸 {_pct(stats['face_present_ratio'])} · "
-        f"看镜头 {_pct(stats['looking_ratio'])} · 低头 {_pct(stats['head_down_ratio'])}"
+        f"看镜头 {_pct(stats.get('looking_ratio'))} · 低头 {_pct(stats.get('head_down_ratio'))}"
     )
     st.caption(
         f"明显偏离镜头 {int(stats.get('away_events') or 0)} 次 · "
@@ -520,7 +583,7 @@ def _frame_desc(res: dict) -> str:
 
 
 def reset():
-    for key in ("record", "stage", "current_question", "current_turn", "error", "success_msg", "review_status", "voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio", "round_timer", "exit_return_stage"):
+    for key in ("record", "stage", "current_question", "current_turn", "error", "success_msg", "review_status", "voice_asr", "voice_rhythm", "voice_transcript", "voice_audio_id", "voice_audio", "round_timer", "timer_audio_phase", "timer_last_tick_remaining", "exit_return_stage"):
         st.session_state[key] = None if key != "stage" else "setup"
     clear_face_reference()
 
@@ -538,6 +601,8 @@ def start_round_timer(record: dict | None = None) -> None:
     st.session_state.round_timer = timing.new_state(
         rec.get("time_limits"), time.time()
     )
+    st.session_state.timer_audio_phase = None
+    st.session_state.timer_last_tick_remaining = None
 
 
 def ensure_round_timer(record: dict) -> dict:
@@ -548,6 +613,60 @@ def ensure_round_timer(record: dict) -> dict:
     )
     st.session_state.round_timer = state
     return state
+
+
+def _timer_card_html(
+    state: dict,
+    limits: dict,
+    remaining: int,
+    audio_kinds: list[str],
+) -> str:
+    """生成与面镜配色一致的倒计时卡片和一次性提示音。"""
+    phase = str(state.get("phase") or "answering")
+    minutes, seconds = divmod(max(0, int(remaining)), 60)
+    sound_on = bool(st.session_state.get("timer_sound_enabled", True))
+    if phase == "thinking":
+        total = max(1, int(limits.get("thinking_seconds") or 60))
+        kicker = "思考时间"
+        lead = "思考中 · 可提前开始回答"
+        note = "先整理结构，不需要立即作答。"
+        urgency = "warning" if remaining <= 10 else "thinking"
+    elif phase == "expired":
+        total = max(1, int(limits.get("answer_seconds") or 120))
+        remaining = 0
+        kicker = "时间到"
+        lead = "本轮回答到时"
+        note = "输入已停止。请提交到时前的内容，或记录本题未作答。"
+        urgency = "expired"
+    else:
+        total = max(1, int(limits.get("answer_seconds") or 120))
+        kicker = "回答时间"
+        lead = "作答中 · 文字 / 口头可切换"
+        if remaining <= 10:
+            urgency = "critical"
+            note = "最后 10 秒：优先收束到核心结论和结果。"
+        elif remaining <= 30:
+            urgency = "warning"
+            note = "进入最后半分钟：准备收束回答。"
+        else:
+            urgency = "answering"
+            note = "按正常节奏作答，文字和口头方式可随时切换。"
+    ratio = max(0.0, min(1.0, remaining / total))
+    degrees = round(ratio * 360)
+    percent = round(ratio * 100)
+    sound_text = "提示音仅最后 10 秒轻响" if sound_on else "提示音已关闭"
+    audio_html = "".join(timer_audio.audio_tag(kind) for kind in audio_kinds)
+    return (
+        f'<div class="timer-hud timer-{urgency}" data-phase="{phase}" role="timer" '
+        f'aria-label="{kicker}，剩余 {minutes} 分 {seconds} 秒">'
+        f'<div class="timer-ring" style="--timer-progress:{degrees}deg">'
+        f'<div class="timer-ring-inner"><span class="timer-kicker">{kicker}</span>'
+        f'<span class="timer-value">{minutes:02d}:{seconds:02d}</span></div></div>'
+        f'<div class="timer-copy"><div class="timer-head"><span class="timer-pip"></span>'
+        f'<strong>{lead}</strong><span class="timer-sound-state">{sound_text}</span></div>'
+        f'<p>{note}</p><div class="timer-track"><span style="width:{percent}%"></span></div>'
+        f'</div></div>{audio_html}'
+    )
 
 
 @st.fragment(run_every=1)
@@ -565,19 +684,41 @@ def render_round_timer() -> None:
     )
     st.session_state.round_timer = state
     remaining = max(0, int(float(state.get("deadline") or now) - now + 0.999))
-    minutes, seconds = divmod(remaining, 60)
+    phase_changed = bool(previous_phase and state["phase"] != previous_phase)
+    announced = st.session_state.get("timer_audio_phase")
+    sound_on = bool(st.session_state.get("timer_sound_enabled", True))
+    audio_kinds: list[str] = []
+    # 阶段切换会立刻整页 rerun；把提示音留给 rerun 后的新页面播放，避免
+    # 标签刚输出就被销毁。最后 10 秒的逐秒轻响只在作答阶段出现。
+    if sound_on and not phase_changed:
+        if announced != state["phase"]:
+            kind = {
+                "thinking": "thinking",
+                "answering": "answering",
+                "expired": "timeup",
+            }.get(state["phase"])
+            if kind:
+                audio_kinds.append(kind)
+            st.session_state.timer_audio_phase = state["phase"]
+            st.session_state.timer_last_tick_remaining = None
+        elif (
+            state["phase"] == "answering"
+            and 1 <= remaining <= 10
+            and st.session_state.get("timer_last_tick_remaining") != remaining
+        ):
+            audio_kinds.append("tick")
+            st.session_state.timer_last_tick_remaining = remaining
+    st.markdown(
+        _timer_card_html(state, limits, remaining, audio_kinds),
+        unsafe_allow_html=True,
+    )
     if state["phase"] == "thinking":
-        st.info(f"思考时间 · 剩余 {minutes:02d}:{seconds:02d}。可以先整理结构，不需要立即作答。")
         if st.button("提前开始回答", key="btn_start_answer_early"):
             st.session_state.round_timer = timing.start_answering(
                 state, limits, time.time()
             )
             st.rerun(scope="app")
-    elif state["phase"] == "answering":
-        st.info(f"回答时间 · 剩余 {minutes:02d}:{seconds:02d}。文字和口头方式可随时切换。")
-    else:
-        st.warning("回答时间到：输入已停止。请提交到时前的内容，或记录本题未作答。")
-    if previous_phase and state["phase"] != previous_phase:
+    if phase_changed:
         st.rerun(scope="app")
 
 
@@ -772,8 +913,8 @@ def component_table(components: dict):
                 st.caption(f"{source} · {'、'.join(evidence) or '暂无原文线索'}")
 
 
-def render_feedback(turn: dict):
-    """按优点与改进点分组展示带原文引用的结构化反馈。"""
+def verified_feedback_comments(turn: dict) -> dict:
+    """只返回通过原文、上下文、类型与具体性核验的评语。"""
     feedback = turn.get("feedback", {})
     if not isinstance(feedback, dict):
         feedback = {}
@@ -781,15 +922,12 @@ def render_feedback(turn: dict):
     if not isinstance(comments, dict):
         comments = {}
     if "answer_sufficient" in turn and turn.get("answer_sufficient") is not True:
-        comments = {}
+        return {}
     answer = turn.get("answer", "")
-    checks = turn.get("checks", {})
-    if checks.get("integrity_preserved") is False:
-        st.error(
-            "诚信边界提醒：模型曾建议删除或弱化“虚构 / 模拟 / 练习”等真实性限定，"
-            "这条建议已被隐藏。请保留真实说明，不要把它改成看似真实经历。"
-        )
-    verified_comments = {}
+    checks = turn.get("checks", {}) or {}
+    if not isinstance(checks, dict):
+        checks = {}
+    verified: dict[str, dict] = {}
     for key, comment in comments.items():
         if not isinstance(comment, dict):
             continue
@@ -810,7 +948,79 @@ def render_feedback(turn: dict):
         if vague is None:
             vague = detect_vague_feedback(comment_text)[0]
         if quote_ok and context_ok and kind_valid and not vague:
-            verified_comments[key] = comment
+            verified[key] = comment
+    return verified
+
+
+def render_practice_focus(focus: dict) -> None:
+    """重答前只保留一个最值得练的目标，降低“不知道从哪改”的负担。"""
+    st.markdown("**本轮唯一练习重点**")
+    st.markdown(f"#### {focus.get('title', '先把一件事讲完整')}")
+    if focus.get("quote"):
+        st.markdown(f"> 对应回答原句：{focus['quote']}")
+    if focus.get("why"):
+        st.write(focus["why"])
+    if focus.get("template"):
+        st.caption("写法提示：" + focus["template"])
+    missing = focus.get("missing") or []
+    if len(missing) > 1:
+        st.caption("先只补这一项；其余待补：" + "、".join(missing[1:]))
+
+
+def render_practice_target_result(
+    target: str,
+    result: dict,
+    checks: dict | None = None,
+) -> None:
+    """在重答结果最上方明确回答：这次只练的那一件事做到了没有。"""
+    status = result.get("status", "无法判断")
+    st.markdown(f"**本次只练这一件事 · {status}**")
+    if target:
+        st.caption("练习目标：" + target)
+    if result.get("note"):
+        st.write(result["note"])
+    quote = result.get("quote")
+    quote_ok = (checks or {}).get("practice_target_quote_ok")
+    if quote and quote_ok is not False:
+        st.markdown(f"> 重答依据：**{quote}**")
+    elif status == "尚未看到":
+        st.caption("这次重答里还没有找到体现目标的原句，可以再改一版，只补这一项。")
+
+
+def render_component_changes(changes: list[dict]) -> None:
+    """把“补上了什么 / 丢了什么”直接摆在重答结果上方。"""
+    if not changes:
+        st.caption("成分变化：四项出现情况与第一次回答相同。")
+        return
+    parts = []
+    removed = []
+    for row in changes:
+        source = "AI 标注" if row.get("by") == "ai" else "程序核对"
+        arrow = "未出现 → 已出现" if row.get("direction") == "added" else "已出现 → 未出现"
+        parts.append(f"{row['name']}（{source}）：{arrow}")
+        if row.get("direction") == "removed":
+            removed.append(row["name"])
+    st.caption("成分变化 · " + "；".join(parts))
+    if removed:
+        st.warning("重答后反而少了：" + "、".join(removed) + "。下一版只把丢失的这一项补回来。")
+
+
+def render_feedback(turn: dict, *, show_practice_target: bool = True):
+    """按优点与改进点分组展示带原文引用的结构化反馈。"""
+    feedback = turn.get("feedback", {})
+    if not isinstance(feedback, dict):
+        feedback = {}
+    comments = feedback.get("comments", {}) if isinstance(feedback.get("comments", {}), dict) else {}
+    answer = turn.get("answer", "")
+    checks = turn.get("checks", {}) or {}
+    if not isinstance(checks, dict):
+        checks = {}
+    if checks.get("integrity_preserved") is False:
+        st.error(
+            "诚信边界提醒：模型曾建议删除或弱化“虚构 / 模拟 / 练习”等真实性限定，"
+            "这条建议已被隐藏。请保留真实说明，不要把它改成看似真实经历。"
+        )
+    verified_comments = verified_feedback_comments(turn)
     quotes = [c.get("quote", "") for c in verified_comments.values()]
     if answer and any(q for q in quotes if q):
         with st.container(border=True):
@@ -899,14 +1109,12 @@ def render_feedback(turn: dict):
             if job_alignment.get("note"):
                 st.write(job_alignment["note"])
     target_result = turn.get("feedback", {}).get("practice_target_result")
-    if isinstance(target_result, dict):
-        st.markdown(f"**本次练习目标：{target_result.get('status', '无法判断')}**")
-        if target_result.get("note"):
-            st.write(target_result["note"])
-        if target_result.get("quote"):
-            st.markdown(f"> 回答依据：**{target_result['quote']}**")
-        elif target_result.get("status") == "尚未看到":
-            st.caption("这次回答中没有找到体现该目标的原句。")
+    if show_practice_target and isinstance(target_result, dict):
+        render_practice_target_result(
+            turn.get("practice_target", ""),
+            target_result,
+            checks,
+        )
     if turn.get("retries"):
         st.caption(f"本次反馈经历了 {turn['retries']} 次重试")
 
@@ -1142,6 +1350,11 @@ if st.session_state.stage == "setup":
                 value=120,
                 step=10,
             )
+            timer_sound_enabled = st.checkbox(
+                "开启限时提示音（最后 10 秒轻响）",
+                value=bool(st.session_state.get("timer_sound_enabled", True)),
+                help="建议保持开启；开启限时后，进入最后 10 秒才会每秒轻响，到时再给一次结束提示音。",
+            )
             st.caption("回答方式不再提前锁死：每题都可以在文字回答与口头回答之间切换。")
             submitted = st.form_submit_button("开始训练", type="primary", use_container_width=True)
     if submitted:
@@ -1171,6 +1384,7 @@ if st.session_state.stage == "setup":
         time_limits = timing.normalize_limits(
             timed_enabled, thinking_seconds, answer_seconds
         )
+        st.session_state.timer_sound_enabled = bool(timer_sound_enabled)
         st.session_state.record = interview.new_session(
             scene,
             role,
@@ -1554,39 +1768,41 @@ elif st.session_state.stage in ("answering", "feedback"):
                         st.info("节奏建议：" + res["hint"])
                     turn["voice_check"] = {k: v for k, v in res.items() if k != "error"}
 
-        improvement_targets = [
-            comment.get("text", "").strip()
-            for comment in turn.get("feedback", {}).get("comments", {}).values()
-            if isinstance(comment, dict)
-            and comment.get("kind") == "improvement"
-            and comment.get("text", "").strip()
-        ][:2]
+        verified_for_retake = verified_feedback_comments(turn)
+        improvement_comment = next(
+            (
+                verified_for_retake[key]
+                for key in ("切题", "理由", "表达")
+                if isinstance(verified_for_retake.get(key), dict)
+                and verified_for_retake[key].get("kind") == "improvement"
+                and str(verified_for_retake[key].get("text", "")).strip()
+            ),
+            None,
+        )
+        focus = interview.practice_focus(turn, improvement_comment)
+        current_round_index = len(rec["rounds"]) - 1
         with st.container(border=True):
-            st.markdown("### 重答此题 · 对比改进")
-            st.caption("挑一条反馈作为练习重点，再写一版回答；原回答和重答都会保留。")
+            st.markdown("### 重答此题 · 只改一件事")
+            st.caption("程序根据缺失成分和已核验建议确定一个练习重点；原回答和每次重答都会保留。")
+            render_practice_focus(focus)
+            if focus.get("starter") and st.button(
+                "把示范句式填进重答框",
+                key=f"fill_reanswer_focus_{current_round_index}",
+                help="填入的是带省略号的示范句式，请替换成你的真实经历；没有的内容不要编造。",
+            ):
+                st.session_state["reanswer_input"] = focus["starter"]
+                st.rerun()
             with st.form("reanswer_form"):
-                target_index = -1
-                if improvement_targets:
-                    target_index = st.selectbox(
-                        "这次想重点练哪一条？",
-                        options=[-1, *range(len(improvement_targets))],
-                        index=1,
-                        format_func=lambda i: "不指定目标" if i < 0 else improvement_targets[i],
-                        key="reanswer_target",
-                    )
                 new_answer = st.text_area(
                     "再答一遍",
                     height=140,
                     key="reanswer_input",
-                    placeholder="针对刚才的建议，补充具体行动、依据或结果。",
+                    placeholder="只改上面这一件事；用真实经历补充，没有的内容不要编造。",
                 )
                 do_reanswer = st.form_submit_button(
                     "提交重答", type="primary", use_container_width=True
                 )
         if do_reanswer and new_answer.strip():
-            selected_target = (
-                improvement_targets[target_index] if target_index >= 0 else ""
-            )
             try:
                 with st.spinner("正在核对重答反馈…"):
                     interview.add_reanswer(
@@ -1594,13 +1810,31 @@ elif st.session_state.stage in ("answering", "feedback"):
                         len(rec["rounds"]) - 1,
                         new_answer,
                         interviewer,
-                        practice_target=selected_target,
+                        practice_target=focus["target"],
+                        focus=focus,
                     )
             except LLMError as exc:
                 st.session_state.error = f"重答反馈生成失败：{exc}（原记录已保留，可重试）"
             st.rerun()
         reanswers = turn.get("reanswers") or ([turn["reanswer"]] if turn.get("reanswer") else [])
         if reanswers:
+            latest_reanswer = reanswers[-1]
+            st.markdown("#### 最近一次重答结果")
+            render_component_changes(
+                interview.component_changes(
+                    turn.get("components", {}),
+                    latest_reanswer.get("components", {}),
+                )
+            )
+            latest_target = latest_reanswer.get("feedback", {}).get(
+                "practice_target_result"
+            )
+            if isinstance(latest_target, dict):
+                render_practice_target_result(
+                    latest_reanswer.get("practice_target", ""),
+                    latest_target,
+                    latest_reanswer.get("checks", {}),
+                )
             st.markdown("**第一次回答原文**")
             st.write(turn.get("answer", ""))
             st.caption("第一次回答的成分")
@@ -1612,14 +1846,17 @@ elif st.session_state.stage in ("answering", "feedback"):
                     st.markdown(f"**重答内容**：{rea.get('reanswer', '')}")
                     component_table(rea.get("components", {}))
                     if rea.get("feedback"):
-                        render_feedback({
-                            "answer": rea.get("reanswer", ""),
-                            "feedback": rea["feedback"],
-                            "checks": rea.get("checks", {}),
-                            "issues": rea.get("issues", []),
-                            "retries": rea.get("retries", 0),
-                            "answer_sufficient": rea.get("answer_sufficient"),
-                        })
+                        render_feedback(
+                            {
+                                "answer": rea.get("reanswer", ""),
+                                "feedback": rea["feedback"],
+                                "checks": rea.get("checks", {}),
+                                "issues": rea.get("issues", []),
+                                "retries": rea.get("retries", 0),
+                                "answer_sufficient": rea.get("answer_sufficient"),
+                            },
+                            show_practice_target=False,
+                        )
 
         done_rounds = len([t for t in rec["rounds"] if "answer" in t])
         planned_reached = done_rounds >= required_rounds
@@ -1840,14 +2077,31 @@ elif st.session_state.stage == "review":
             if rea.get("practice_target"):
                 st.caption(f"练习目标：{rea['practice_target']}")
             st.markdown(f"**重答**：{rea.get('reanswer', '')}")
+            render_component_changes(
+                interview.component_changes(
+                    t.get("components", {}),
+                    rea.get("components", {}),
+                )
+            )
+            target_result = rea.get("feedback", {}).get("practice_target_result")
+            if isinstance(target_result, dict):
+                render_practice_target_result(
+                    rea.get("practice_target", ""),
+                    target_result,
+                    rea.get("checks", {}),
+                )
             if rea.get("feedback"):
-                render_feedback({
-                    "answer": rea.get("reanswer", ""),
-                    "feedback": rea["feedback"],
-                    "checks": rea.get("checks", {}),
-                    "issues": rea.get("issues", []),
-                    "retries": rea.get("retries", 0),
-                })
+                render_feedback(
+                    {
+                        "answer": rea.get("reanswer", ""),
+                        "feedback": rea["feedback"],
+                        "checks": rea.get("checks", {}),
+                        "issues": rea.get("issues", []),
+                        "retries": rea.get("retries", 0),
+                        "answer_sufficient": rea.get("answer_sufficient"),
+                    },
+                    show_practice_target=False,
+                )
             component_table(rea.get("components", {}))
     render_summary(rec)
     c1, c2 = st.columns(2)

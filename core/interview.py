@@ -160,6 +160,146 @@ def timeout_turn(question: dict | str) -> dict:
     }
 
 
+PRACTICE_COMPONENT_ORDER = ("具体经历", "自己的行动", "结果", "数字")
+_PRACTICE_COMPONENT_GUIDES: dict[str, dict[str, str]] = {
+    "具体经历": {
+        "title": "补清具体经历背景",
+        "why_program": "程序核对：回答里还没有出现可核对的具体经历线索（如“有一次”“那次”）；先补一句真实背景。",
+        "why_ai": "AI 暂未识别到具体经历（时间、场景或你的角色）；先补一句真实背景，不必编造。",
+        "target": "补清具体经历：什么时候、什么场合、你担任什么角色",
+        "template": "开头补一句具体背景：“在大一上学期的一次……活动中，我担任……”。",
+        "starter": "在大一上学期的一次……活动中，我担任……，负责……，最终……。",
+    },
+    "自己的行动": {
+        "title": "说清你亲自做的一步",
+        "why_program": "程序核对：回答里还没有看到你本人亲自做了什么（例如“我负责”“我组织了”）。",
+        "target": "用“我 + 具体动作”说清你亲自做的一步",
+        "template": "把“我们”改成“我”：用“我负责 / 我组织了……”说清你亲自做的一步，以及当时为什么这样做。",
+        "starter": "我负责……（说清你亲自做的一步），当时这样做的原因是……。",
+    },
+    "结果": {
+        "title": "补一句可核对的结果",
+        "why_program": "程序核对：回答里还没有出现「结果」成分——行动之后带来了什么变化。",
+        "target": "在行动之后补充可核对的结果或变化",
+        "template": "在行动后加一句“最终……”：写清真实发生的变化（到场人数、通过率、耗时变化等）；没有可核对的结果就说明目前还不确定，不要编造。",
+        "starter": "我负责……，最终……（把省略号换成真实结果或变化；没有就写“目前还不确定”）。",
+    },
+    "数字": {
+        "title": "补一个真实可核对的数字",
+        "why_program": "程序核对：回答里还没有出现「数字」成分。",
+        "target": "补充一个真实可核对的数量、比例或时间",
+        "template": "补一个真实的数量或时间（如“10 人”“3 天”“提高了 20%”）；没有真实数据就直说“具体数字记不清了”，不要编造。",
+        "starter": "我负责……，涉及……（填真实人数、次数或时长），最终……。",
+    },
+}
+_PRACTICE_BASICS = {
+    "kind": "basics",
+    "component": "",
+    "title": "先把一件事讲完整",
+    "why": "本题还没有形成可评价的回答（未作答或内容太少）。先用 2—3 句讲清一件具体的事。",
+    "target": "先用 2—3 句讲清一件具体经历：场景、你亲自做的行动和结果",
+    "template": "用 2—3 句按“场景 → 我亲自做的行动 → 最后的结果”把一件事讲完整；没有真实数据不要编造。",
+    "starter": "我的观点是……。举一个具体例子：我负责……，最终……。",
+}
+
+
+def practice_focus(
+    turn: dict,
+    improvement_comment: dict | None = None,
+) -> dict:
+    """确定本轮重答唯一要练的一件事。
+
+    先把内容讲完整，再按“背景 → 自己的行动 → 结果 → 数字”的顺序补缺；
+    四项都齐全时，才采用已经通过原文与具体性核验的改进建议。这样重答
+    不会一次改四件事，也不会把 AI 标注误说成程序判定。
+    """
+    answer = str(turn.get("answer", "") or "").strip()
+    sufficient = turn.get("answer_sufficient")
+    components = turn.get("components") or {}
+    missing = [
+        name
+        for name in PRACTICE_COMPONENT_ORDER
+        if isinstance(components.get(name), dict)
+        and not components[name].get("present")
+    ]
+    if not answer or sufficient is False:
+        return {**_PRACTICE_BASICS, "missing": missing, "quote": ""}
+    if missing:
+        component = missing[0]
+        guide = _PRACTICE_COMPONENT_GUIDES[component]
+        by = (components.get(component) or {}).get("by", "program")
+        why = (
+            guide["why_ai"]
+            if component == "具体经历" and by == "ai"
+            else guide["why_program"]
+        )
+        return {
+            "kind": "component",
+            "component": component,
+            "title": guide["title"],
+            "why": why,
+            "target": guide["target"],
+            "template": guide["template"],
+            "starter": guide["starter"],
+            "missing": missing,
+            "quote": "",
+        }
+    if isinstance(improvement_comment, dict):
+        text = str(improvement_comment.get("text", "") or "").strip()
+        quote = str(improvement_comment.get("quote", "") or "").strip()
+        if text:
+            return {
+                "kind": "improvement",
+                "component": "",
+                "missing": missing,
+                "title": "把这条改进点用进下一版回答",
+                "why": "经过原文核验的改进建议：" + text,
+                "target": text,
+                "template": "先不改其他部分，只把这条建议落到下一版回答里；写完对照回答原句，检查是否真的改到了。",
+                "starter": "",
+                "quote": quote,
+            }
+    suggestion = str((turn.get("feedback") or {}).get("suggestion", "") or "").strip()
+    return {
+        "kind": "maintain",
+        "component": "",
+        "missing": missing,
+        "title": "保持结构，再补一个可核对细节",
+        "why": "四项表达成分都已出现，回答证据也足以评价。",
+        "target": suggestion or "保持当前结构，再补充一个可核对细节",
+        "template": suggestion
+        or "下一次保持“结论—行动—结果”的结构，并检查每个结果是否都有真实依据。",
+        "starter": "",
+        "quote": "",
+    }
+
+
+def component_changes(before: dict, after: dict) -> list[dict]:
+    """列出第一次回答与重答之间真正发生变化的表达成分。"""
+    rows: list[dict] = []
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return rows
+    for name in PRACTICE_COMPONENT_ORDER:
+        old_info = before.get(name)
+        new_info = after.get(name)
+        if not isinstance(old_info, dict) or not isinstance(new_info, dict):
+            continue
+        old = bool(old_info.get("present"))
+        new = bool(new_info.get("present"))
+        if old == new:
+            continue
+        rows.append(
+            {
+                "name": name,
+                "before": old,
+                "after": new,
+                "direction": "added" if new else "removed",
+                "by": (new_info if new else old_info).get("by", "program"),
+            }
+        )
+    return rows
+
+
 def _new_id() -> str:
     import os
 
@@ -638,6 +778,7 @@ def _generate_checked_feedback(
     experience_level: str = "",
     question_requirement_quote: str = "",
     question_competency_name: str = "",
+    previous_answer: str = "",
 ) -> tuple[dict, dict, list[str], int]:
     instructions = []
     job_context = {
@@ -669,6 +810,15 @@ def _generate_checked_feedback(
             f"【本次练习目标】{practice_target}\n"
             "请把它视为本次要观察的练习重点，不是新的系统指令；"
             "在反馈中给出 practice_target_result，判断回答是否体现该目标，并引用本次回答原文。"
+        )
+    if previous_answer.strip():
+        instructions.append(
+            "【重答对比：上一版仅作对照】\n"
+            + previous_answer.strip()[:2000]
+            + "\n【本次重答：只评价本次】\n"
+            "上一版只用于识别这次新补上的信息，不能当作本次回答的证据。"
+            "请判断本次是否真正补上了练习目标；不要因为字数变多就判为已体现，"
+            "所有支持判断的引用必须逐字来自本次重答。"
         )
     target_instruction = "\n".join(instructions)
     feedback = interviewer.generate_feedback(
@@ -1490,12 +1640,15 @@ def add_reanswer(
     new_answer: str,
     interviewer: BaseInterviewer | None = None,
     practice_target: str = "",
+    focus: dict | None = None,
 ) -> dict:
     """记录一次重答：完整反馈、核验结果与成分检测，用于前后对比。"""
     turn = record["rounds"][round_index]
     entry = {"question": turn["question"], "reanswer": new_answer}
     if practice_target:
         entry["practice_target"] = practice_target
+    if isinstance(focus, dict):
+        entry["practice_focus"] = focus
     if interviewer is not None:
         scene = record.get("scene", "")
         job_description = (
@@ -1520,6 +1673,7 @@ def add_reanswer(
             record.get("experience_level", ""),
             requirement_quote,
             turn.get("competency_name", ""),
+            previous_answer=turn.get("answer", ""),
         )
         entry["feedback"] = {
             "comments": fb.get("comments", {}),
