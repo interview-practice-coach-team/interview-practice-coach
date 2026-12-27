@@ -405,8 +405,6 @@ if "live_face_stats" not in st.session_state:
     st.session_state.live_face_stats = None
 if "face_live_epoch" not in st.session_state:
     st.session_state.face_live_epoch = 0
-if "live_face_processor" not in st.session_state:
-    st.session_state.live_face_processor = None
 if "live_face_conn" not in st.session_state:
     st.session_state.live_face_conn = None
 if "live_face_signalling_since" not in st.session_state:
@@ -464,17 +462,17 @@ def attach_face_stats(turn: dict) -> None:
 def clear_face_reference() -> None:
     st.session_state.face_shots = []
     st.session_state.live_face_stats = None
-    st.session_state.live_face_processor = None
     st.session_state.live_face_conn = None
     st.session_state.live_face_signalling_since = None
     st.session_state.face_live_epoch += 1
 
 
 def render_live_face_panel(epoch: int) -> None:
-    """渲染稳定的 WebRTC 摄像头控件；状态与统计由独立 fragment 轮询。
+    """渲染稳定的 WebRTC 摄像头控件，只在本轮脚本运行时读取一次聚合统计。
 
     WebRTC 组件本身不能放在每秒重跑的 fragment 里，否则连接中的重绘会
-    放大云端网络抖动、甚至让用户误以为摄像头反复掉线。
+    放大云端网络抖动。processor 对象也不能存进 session_state：它包含线程、
+    帧队列和事件循环，云端重跑/序列化时容易引发白屏或进程崩溃。
     """
     try:
         from streamlit_webrtc import webrtc_streamer
@@ -490,26 +488,26 @@ def render_live_face_panel(epoch: int) -> None:
         media_stream_constraints={"video": True, "audio": False},
     )
     state = getattr(ctx, "state", None)
-    st.session_state.live_face_processor = getattr(ctx, "video_processor", None)
     st.session_state.live_face_conn = {
         "playing": bool(getattr(state, "playing", False)),
         "signalling": bool(getattr(state, "signalling", False)),
         "updated_at": time.time(),
     }
-    if st.session_state.live_face_processor is None:
+    processor = getattr(ctx, "video_processor", None)
+    if processor is None:
         render_live_face_wait_status()
         return
-    render_live_face_stats()
+    st.session_state.live_face_signalling_since = None
+    render_live_face_stats(processor.snapshot())
 
 
 @st.fragment(run_every=1)
 def render_live_face_wait_status() -> None:
     """在等待授权或建立 WebRTC 连接时给出可操作的状态说明。"""
-    if st.session_state.get("live_face_processor") is not None:
-        return
     conn = st.session_state.get("live_face_conn") or {}
     signalling = bool(conn.get("signalling"))
-    if signalling:
+    playing = bool(conn.get("playing"))
+    if signalling and not playing:
         since = st.session_state.get("live_face_signalling_since")
         if not isinstance(since, (int, float)):
             since = time.time()
@@ -522,6 +520,8 @@ def render_live_face_wait_status() -> None:
             )
         else:
             st.caption("正在连接摄像头并等待浏览器授权…连接成功后开始每约 0.3 秒采样一帧。")
+    elif playing:
+        st.caption("摄像头已连接；统计会在下一次界面刷新或提交回答时写入本轮记录。")
     else:
         st.session_state.live_face_signalling_since = None
         st.info(
@@ -534,14 +534,11 @@ def render_live_face_wait_status() -> None:
     )
 
 
-@st.fragment(run_every=1)
-def render_live_face_stats() -> None:
-    """只轮询处理器的聚合统计，不重新声明 WebRTC 组件。"""
-    processor = st.session_state.get("live_face_processor")
-    if processor is None or st.session_state.get("stage") != "answering":
-        return
-    stats = processor.snapshot()
+def render_live_face_stats(stats: dict) -> None:
+    """展示本次脚本运行读取到的聚合统计，不保存任何 processor 对象。"""
     st.session_state.live_face_stats = stats
+    if stats.get("last_error"):
+        st.warning("有个别画面分析失败，已自动跳过，不会中断本次训练或保存进度。")
     st.caption(
         f"已采样 {stats['frames']} 帧 · 检测到人脸 {_pct(stats['face_present_ratio'])} · "
         f"看镜头 {_pct(stats.get('looking_ratio'))} · 低头 {_pct(stats.get('head_down_ratio'))}"

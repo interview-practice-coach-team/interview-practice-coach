@@ -1,5 +1,7 @@
 streamlit>=1.66
-streamlit-webrtc>=0.47.1
+# 固定到支持 Streamlit 1.69 的新版组件；旧版 0.53.x 在云端会显示已连接但收不到帧。
+streamlit-webrtc==0.79.1
+aiortc==1.18.0
 tornado>=6.0.3
 requests>=2.31
 # 项目答辩文档：逐页读取 PPT/DOCX，并为截图和图表图片提供本地 OCR。
@@ -14,8 +16,9 @@ opencv-python-headless==4.10.0.84
 # 只在 Windows 本机安装：Linux 上它会拉入带 GUI 依赖的 opencv-contrib-python，
 # 云端不装则自动回退到 YuNet + Haar 的有限参考，不影响主流程。
 mediapipe>=0.10.14 ; sys_platform == "win32"
-# 语音转写（可选）：本地离线识别；av 固定 13.1，19.x 与 faster-whisper 1.2 不兼容
+# 语音转写（可选）：本地离线识别。streamlit-webrtc 0.79 要求 av>=15.1；
+# av 19 与 faster-whisper 1.2 不兼容，15.1 同时通过 WebRTC 与语音回归。
 faster-whisper>=1.0
-av==13.1.0
+av==15.1.0
 # 繁体转简体（Whisper 中文常输出繁体）
 opencc-python-reimplemented>=0.1.7
