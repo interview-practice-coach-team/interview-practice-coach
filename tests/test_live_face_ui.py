@@ -30,14 +30,22 @@ def _decorator_names(node: ast.FunctionDef) -> list[str]:
 
 def main():
     panel = _function("render_live_face_panel")
-    stats = _function("render_live_face_stats")
     assert "st.fragment" not in _decorator_names(panel), (
         "WebRTC 摄像头控件必须保持稳定，不能放在每秒重跑的 fragment 里"
     )
-    assert "st.fragment" in _decorator_names(stats), (
-        "统计轮询应单独放在 fragment 中，避免重建摄像头组件"
+    source = SOURCE.read_text(encoding="utf-8")
+    assert "live_face_processor" not in source, (
+        "不能把 WebRTC processor 对象存进 session_state，云端序列化/重跑时可能不稳定"
     )
-    print("OK 连续摄像头控件与每秒轮询已解耦")
+    wait_status = _function("render_live_face_wait_status")
+    assert "st.fragment" in _decorator_names(wait_status), (
+        "等待连接状态应单独轮询，不影响 WebRTC 控件"
+    )
+    live_source = (ROOT / "core" / "live_face.py").read_text(encoding="utf-8")
+    assert "MAX_ANALYSIS_WIDTH = 640" in live_source
+    assert "downscale_for_analysis" in live_source
+    assert "last_error" in live_source
+    print("OK 连续摄像头控件稳定，不保存 processor 对象")
     print("\nLIVE FACE UI TESTS PASSED")
 
 

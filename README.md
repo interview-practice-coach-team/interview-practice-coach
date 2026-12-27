@@ -195,7 +195,7 @@ npx --yes promptfoo@latest eval -c evals/model_accuracy/promptfooconfig.yaml
 
 - 优先用 MediaPipe Face Landmarker Tasks 提取面部关键点；关键点几何计算仍是经验指标，不用于情绪或能力判断。
 - MediaPipe 不可用时用 [OpenCV Zoo YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 检测人脸框，并用 Haar 级联提供有限的微笑/眼睛可见参考（YuNet 模型 MIT 许可），模型随项目放在 `core/assets/`。
-- 连续采样由 `streamlit-webrtc` 驱动，约每 0.3 秒分析一帧；WebRTC 控件保持稳定，只让独立 fragment 轮询聚合统计，避免每秒刷新重建摄像头。
+- 连续采样由新版 `streamlit-webrtc` 驱动，约每 0.3 秒分析一帧；WebRTC 控件保持稳定，不把 processor 对象存入 session_state，也不每秒重建。高分辨率帧先缩到 640px 宽再分析，慢机器上会自动跳过后续帧，避免队列堆积导致白屏或进程崩溃。
 - 等待授权、连接中和已连接会显示不同状态；连接超过 8 秒会明确提示可能被校园网/云端代理拦截，并引导改用“拍照采样”（统计口径相同，不使用 WebRTC）。摄像头仍需浏览器授权，跨网络部署依赖 WebRTC 连通性。
 - 只做客观、可解释的行为指标，不做"紧张/自信"之类的情绪判断；阈值是经验值，报告里如实说明。
 - MediaPipe Face Landmarker 使用 [MediaPipe](https://github.com/google-ai-edge/mediapipe) 官方模型（Apache-2.0）；不可用时，核心文字流程不受影响，仪态参考自动降级。
@@ -216,7 +216,7 @@ npx --yes promptfoo@latest eval -c evals/model_accuracy/promptfooconfig.yaml
 - 口语节奏：总时长、有效说话时长、停顿次数、最长停顿、语速、口头禅（近似）、转写置信度参考。
 - 咬字只给"转写置信度参考"，可能受咬字、口音或环境影响，不做发音评分。
 - 录音只在本次会话使用，不落盘音频；文字输入始终保留作兜底。
-- 安装依赖：`pip install faster-whisper av==13.1.0`（av 必须 13.x，19.x 与 faster-whisper 1.2 不兼容）。国内下载慢可加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`，模型下载走 `HF_ENDPOINT=https://hf-mirror.com`。
+- 安装依赖：`pip install faster-whisper av==15.1.0`（`streamlit-webrtc 0.79` 要求 av≥15.1，19.x 与 faster-whisper 1.2 不兼容；15.1 同时通过 WebRTC 与语音回归）。国内下载慢可加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`，模型下载走 `HF_ENDPOINT=https://hf-mirror.com`。
 
 ## 关键设计（对应课程要求）
 
