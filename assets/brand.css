@@ -355,6 +355,169 @@ mark {
     min-height: 44px;
 }
 
+/* 限时训练：青瓷绿正常计时，最后半分钟转暖琥珀，最后 10 秒转克制的警示红。 */
+.timer-hud {
+    --timer-color: var(--ic-primary);
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin: 0.25rem 0 0.8rem;
+    padding: 0.9rem 1rem;
+    overflow: hidden;
+    border: 1px solid #cddfd3;
+    border-radius: 16px;
+    background:
+        radial-gradient(circle at 8% 20%, rgba(200, 245, 106, 0.16), transparent 30%),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.97), rgba(237, 245, 240, 0.92));
+    box-shadow: 0 8px 24px rgba(25, 55, 42, 0.07);
+}
+
+.timer-ring {
+    display: grid;
+    flex: 0 0 78px;
+    width: 78px;
+    height: 78px;
+    place-items: center;
+    border-radius: 50%;
+    background: conic-gradient(
+        var(--timer-color) var(--timer-progress, 360deg),
+        #dce7df 0
+    );
+    transition: background 0.35s linear;
+}
+
+.timer-ring-inner {
+    display: flex;
+    width: 62px;
+    height: 62px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: inset 0 0 0 1px rgba(36, 95, 78, 0.07);
+}
+
+.timer-kicker {
+    color: var(--ic-muted);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+}
+
+.timer-value {
+    color: var(--ic-ink);
+    font-size: 1.24rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 780;
+    letter-spacing: 0.02em;
+    line-height: 1.15;
+}
+
+.timer-copy {
+    min-width: 0;
+    flex: 1;
+}
+
+.timer-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.timer-head strong {
+    color: var(--ic-ink);
+    font-size: 0.98rem;
+}
+
+.timer-pip {
+    width: 0.55rem;
+    height: 0.55rem;
+    flex: 0 0 0.55rem;
+    border-radius: 50%;
+    background: var(--timer-color);
+    box-shadow: 0 0 0 4px rgba(36, 95, 78, 0.12);
+}
+
+.timer-sound-state {
+    margin-left: auto;
+    color: var(--ic-muted);
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+
+.timer-copy p {
+    margin: 0.25rem 0 0.45rem;
+    color: #42554d;
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+.timer-track {
+    height: 5px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #dfe9e3;
+}
+
+.timer-track span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--timer-color);
+    transition:
+        width 0.35s linear,
+        background-color 0.35s ease;
+}
+
+.timer-warning {
+    --timer-color: #a95c12;
+    border-color: #ebd5b8;
+    background:
+        radial-gradient(circle at 8% 20%, rgba(245, 190, 106, 0.2), transparent 30%),
+        linear-gradient(135deg, rgba(255, 252, 246, 0.98), rgba(251, 241, 222, 0.94));
+}
+
+.timer-warning .timer-pip {
+    box-shadow: 0 0 0 4px rgba(169, 92, 18, 0.14);
+}
+
+.timer-critical,
+.timer-expired {
+    --timer-color: #b42318;
+    border-color: #eec1bc;
+    background:
+        radial-gradient(circle at 8% 20%, rgba(240, 150, 140, 0.18), transparent 30%),
+        linear-gradient(135deg, rgba(255, 250, 249, 0.98), rgba(252, 235, 232, 0.94));
+}
+
+.timer-critical .timer-pip,
+.timer-expired .timer-pip {
+    box-shadow: 0 0 0 4px rgba(180, 35, 24, 0.14);
+}
+
+.timer-critical .timer-pip {
+    animation: timer-pulse 1s ease-in-out infinite;
+}
+
+.timer-sound {
+    display: none;
+}
+
+@keyframes timer-pulse {
+    0%,
+    100% {
+        opacity: 0.72;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 1;
+        transform: scale(1.35);
+    }
+}
+
 /* iPad 竖屏（768/820）和接近尺寸的触控设备：保持 44—46px 触控目标。 */
 @media (min-width: 761px) and (max-width: 900px) {
     [data-testid="stMainBlockContainer"] {
@@ -393,6 +556,14 @@ mark {
     .stButton > button,
     .stFormSubmitButton > button {
         min-height: 46px;
+    }
+
+    .timer-hud {
+        padding: 0.8rem 0.85rem;
+    }
+
+    .timer-sound-state {
+        margin-left: 0;
     }
 }
 
