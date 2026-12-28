@@ -1222,6 +1222,63 @@ def test_sufficient_answer_uses_program_theme_pivot_without_jd():
     )
 
 
+def test_project_defense_pivot_uses_project_wording():
+    print("== 项目答辩充分回答后使用项目兜底题 ==")
+
+    class RepeatedDefenseInterviewer(BaseInterviewer):
+        provider = "openai_compat"
+
+        def generate_feedback(self, *args, **kwargs):
+            return {}
+
+        def generate_next_question(self, scene, history, job_context=None, extra_instruction=""):
+            return {
+                "question": "项目已经讲清楚了，还要继续追问同一个模块吗？",
+                "followup_quote": history[-1]["answer"][:12],
+                "requirement_quote": "",
+            }
+
+    record = interview.new_session(
+        "项目答辩",
+        "答辩人",
+        "准备课程项目结项答辩",
+        {"provider": "openai_compat", "model": "test"},
+    )
+    record["rounds"] = [{
+        "question": "请说明项目解决的核心问题。",
+        "answer": "我负责系统设计，先完成需求分析，再验证三个关键场景，最终发现两个高风险问题。",
+        "answer_sufficient": True,
+        "feedback": {
+            "answer_sufficiency": {
+                "status": "足以评价",
+                "note": "已经有具体背景、行动、结果和验证依据。",
+            }
+        },
+        "checks": {},
+    }]
+
+    result = interview.generate_next_question(
+        RepeatedDefenseInterviewer(),
+        record,
+    )
+    check("项目答辩触发程序换题", result["fallback_used"] is True, str(result))
+    check(
+        "项目答辩问题不出现换一段不同经历的歧义措辞",
+        "下一题换一段不同的经历" not in result["question"],
+        result["question"],
+    )
+    check(
+        "项目答辩兜底题继续围绕项目内容",
+        any(word in result["question"] for word in ("项目", "方案", "验证", "风险")),
+        result["question"],
+    )
+    check(
+        "项目答辩切换说明不再声称切换经历",
+        "经历" not in result["fallback_reason"],
+        result["fallback_reason"],
+    )
+
+
 def test_coverage_keeps_strongest_evidence_across_rounds():
     print("== 岗位覆盖聚合保留最强证据 ==")
     requirement = "熟悉 Redis 缓存"
@@ -1498,6 +1555,7 @@ def main():
         test_six_requirement_job_never_wastes_rounds_on_generic_fallback()
         test_safe_followup_fallback_clears_job_binding()
         test_sufficient_answer_uses_program_theme_pivot_without_jd()
+        test_project_defense_pivot_uses_project_wording()
         test_coverage_keeps_strongest_evidence_across_rounds()
         test_repeated_questions_use_targeted_fallback()
         test_requirement_and_followup_failures_share_one_retry()

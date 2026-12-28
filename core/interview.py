@@ -643,17 +643,28 @@ def _safe_job_question(
     )
 
 
-def _safe_pivot_question(history: list[dict]) -> tuple[str, str]:
+def _safe_pivot_question(
+    history: list[dict],
+    scene: str = "",
+) -> tuple[str, str]:
     """Leave an already-sufficient topic instead of drilling into another detail."""
     last_answer = str(history[-1].get("answer", "") or "") if history else ""
     follow = _safe_quote_excerpt(last_answer, 24)
     anchor = f"你刚才已经提供了充分信息“{follow}”。" if follow else ""
-    variants = (
-        "下一题换一段不同的经历，重点说明你遇到意见冲突时如何判断并采取行动。",
-        "下一题换一个主题，请讲一次计划突然发生变化的经历，以及你的应对和结果。",
-        "请换一段经历，说明你如何发现问题、确定优先级，并验证行动是否有效。",
-        "请换一个场景，讲一次你需要说服他人或协调不同意见的经历，以及最后的结果。",
-    )
+    if scene == "项目答辩":
+        variants = (
+            "下面转向项目的另一项核心内容：请说明最关键的技术或方案选择、选择依据和主要局限。",
+            "下面关注项目中尚未充分展开的验证：你们如何证明方案有效，还有哪些风险没有覆盖？",
+            "下面转向项目落地的另一项关键问题：如果时间或资源减少一半，你会优先保留什么，为什么？",
+            "下面关注项目中的协作决策：团队意见不一致时如何形成最终方案，依据是什么？",
+        )
+    else:
+        variants = (
+            "下一题换一段不同的经历，重点说明你遇到意见冲突时如何判断并采取行动。",
+            "下一题换一个主题，请讲一次计划突然发生变化的经历，以及你的应对和结果。",
+            "请换一段经历，说明你如何发现问题、确定优先级，并验证行动是否有效。",
+            "请换一个场景，讲一次你需要说服他人或协调不同意见的经历，以及最后的结果。",
+        )
     offset = max(0, len(history) - 1) % len(variants)
     for index in range(len(variants)):
         question = anchor + variants[(offset + index) % len(variants)]
@@ -1489,7 +1500,7 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
         competency = None
     elif presentation_recovery:
         if history:
-            q, follow = _safe_pivot_question(history)
+            q, follow = _safe_pivot_question(history, scene_name)
         else:
             q = "请再说明项目中最关键的一项决策，以及它的依据和局限。"
             follow = ""
@@ -1531,11 +1542,16 @@ def generate_next_question(interviewer: BaseInterviewer, record: dict) -> dict:
             and getattr(interviewer, "provider", "") != "mock"
         )
     ):
-        q, follow = _safe_pivot_question(history)
+        q, follow = _safe_pivot_question(history, scene_name)
         fallback_used = True
-        fallback_reason = (
-            "上一轮回答已有充分证据，程序已切换到另一段经历或主题，避免机械下钻"
-        )
+        if scene_name == "项目答辩":
+            fallback_reason = (
+                "上一轮回答已有充分证据，程序已切换到项目的另一项核心内容，避免机械下钻"
+            )
+        else:
+            fallback_reason = (
+                "上一轮回答已有充分证据，程序已切换到另一段经历或主题，避免机械下钻"
+            )
         requirement_quote = ""
         requirement_quote_ok = None
         competency = None
